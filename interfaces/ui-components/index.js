@@ -9,7 +9,7 @@
   let expenses = [
     {
       id: 'exp_01',
-      spentBy: 'Shahriar Khan Sakib',
+      spentBy: 'Sakib',
       category: 'Office',
       amount: '$342.00',
       date: 'Nov 21, 2026',
@@ -19,7 +19,7 @@
     },
     {
       id: 'exp_02',
-      spentBy: 'Shahriar Khan Sakib',
+      spentBy: 'Fahim',
       category: 'Office',
       amount: '$342.00',
       date: 'Nov 21, 2026',
@@ -29,7 +29,7 @@
     },
     {
       id: 'exp_03',
-      spentBy: 'Shahriar Khan Sakib',
+      spentBy: 'Ratul',
       category: 'MMD',
       amount: '$100.00',
       date: 'Nov 21, 2026',
@@ -39,7 +39,7 @@
     },
     {
       id: 'exp_04',
-      spentBy: 'Shahriar Khan Sakib',
+      spentBy: 'Soral',
       category: 'Levy Fund',
       amount: '$1000.00',
       date: 'Nov 19, 2026',
@@ -53,16 +53,49 @@
 
   // Contextual Hover Popup Details Dictionaries
   const SPENT_BY_DETAILS = {
-    'Shahriar Khan Sakib': {
+    'Sakib': {
       avatar: 'S',
-      title: 'Shahriar Khan Sakib',
+      title: 'Sakib (Shahriar Khan)',
       role: 'Platform Owner & Architect',
       email: 'sakib@qrew.io',
       dept: 'Operations & Management',
-      totalSpent: '$1,784.00 (4 entries)',
+      totalSpent: '$342.00',
       approvalLimit: '$10,000 / month',
-      status: 'Verified Approver',
+      status: 'Verified Platform Owner',
       location: 'Dhaka Central HQ'
+    },
+    'Fahim': {
+      avatar: 'F',
+      title: 'Fahim (Gazi Fahim)',
+      role: 'Lead Full-Stack Engineer',
+      email: 'fahim@qrew.io',
+      dept: 'Software Engineering & Cloud',
+      totalSpent: '$342.00',
+      approvalLimit: '$8,000 / month',
+      status: 'Verified Lead Engineer',
+      location: 'Dhaka Tech Hub'
+    },
+    'Ratul': {
+      avatar: 'R',
+      title: 'Ratul (Ratul Hasan)',
+      role: 'Marine Operations Manager',
+      email: 'ratul@qrew.io',
+      dept: 'Marine & Maritime Operations (MMD)',
+      totalSpent: '$100.00',
+      approvalLimit: '$6,500 / month',
+      status: 'Certified Marine Surveyor',
+      location: 'Chittagong Port Branch'
+    },
+    'Soral': {
+      avatar: 'S',
+      title: 'Soral (Soral Ahmed)',
+      role: 'Finance & Accounts Specialist',
+      email: 'soral@qrew.io',
+      dept: 'Port Tariff & Treasury Administration',
+      totalSpent: '$1,000.00',
+      approvalLimit: '$15,000 / month',
+      status: 'Senior Treasury Officer',
+      location: 'Chittagong Port Treasury'
     }
   };
 
