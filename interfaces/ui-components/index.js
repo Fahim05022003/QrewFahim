@@ -18,10 +18,10 @@
 
     getSidebarConfig: ({ view }) => {
       return {
-        logoText: 'UI',
+        logoText: 'Q',
         logoBg: 'var(--panel-accent, var(--color-accent))',
-        brandName: 'UI Components',
-        brandBadge: 'Design System',
+        brandName: 'Qrew',
+        brandBadge: 'UI Components',
         brandTitle: 'Go to Platform Landing Page (qrew.com)',
         picker: null,
         navHtml: `

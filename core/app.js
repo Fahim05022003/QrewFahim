@@ -41,9 +41,9 @@
     },
     'ui-components': {
       name: 'UI Components',
-      primaryAccent: '#4C6EF5',
-      lightAccent: '#F0F3FE',
-      hoverAccent: '#E1E7FC'
+      primaryAccent: '#9E5334',
+      lightAccent: '#F5EAE4',
+      hoverAccent: '#EBD8CD'
     }
   };
 
