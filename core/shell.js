@@ -449,6 +449,11 @@
         DOM.sidebarToggle.setAttribute('aria-label', label);
         DOM.sidebarToggle.setAttribute('data-tooltip', label);
       }
+      const desktopToggle = document.getElementById('desktop-sidebar-toggle');
+      if (desktopToggle) {
+        desktopToggle.setAttribute('title', label);
+        desktopToggle.setAttribute('aria-label', label);
+      }
       try {
         localStorage.setItem('qrew_sidebar_collapsed', String(collapsed));
       } catch (e) {}
@@ -481,6 +486,14 @@
 
     if (DOM.sidebarToggle) {
       DOM.sidebarToggle.onclick = (e) => {
+        e.stopPropagation();
+        toggleSidebar();
+      };
+    }
+
+    const desktopToggle = document.getElementById('desktop-sidebar-toggle');
+    if (desktopToggle) {
+      desktopToggle.onclick = (e) => {
         e.stopPropagation();
         toggleSidebar();
       };
