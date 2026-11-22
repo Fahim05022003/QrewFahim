@@ -581,9 +581,8 @@
             <div class="ui-table-header">
               <div class="page-title-group">
                 <h1 class="ui-table-title">
-                  <span>Expenses Table</span>
+                  <span>Table</span>
                 </h1>
-                <p class="ui-table-subtitle">Multi-tier maritime operational expenditures and project allocations</p>
               </div>
             </div>
 
