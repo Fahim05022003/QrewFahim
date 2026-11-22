@@ -136,22 +136,22 @@
   };
 
   Qrew.shell.applyAppearanceSettings = () => {
-    const theme = localStorage.getItem('qrew_ui_theme') || 'system';
+    const theme = localStorage.getItem('qrew_ui_theme') || 'light';
     const accent = localStorage.getItem('qrew_ui_accent');
     const density = localStorage.getItem('qrew_ui_density') || 'comfortable';
 
     // 1. Theme
     if (theme === 'dark') {
       document.documentElement.setAttribute('data-theme', 'dark');
-    } else if (theme === 'light') {
-      document.documentElement.removeAttribute('data-theme');
-    } else {
+    } else if (theme === 'system') {
       const isSystemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
       if (isSystemDark) {
         document.documentElement.setAttribute('data-theme', 'dark');
       } else {
         document.documentElement.removeAttribute('data-theme');
       }
+    } else {
+      document.documentElement.removeAttribute('data-theme');
     }
 
     // 2. Accent
@@ -449,11 +449,6 @@
         DOM.sidebarToggle.setAttribute('aria-label', label);
         DOM.sidebarToggle.setAttribute('data-tooltip', label);
       }
-      const desktopToggle = document.getElementById('desktop-sidebar-toggle');
-      if (desktopToggle) {
-        desktopToggle.setAttribute('title', label);
-        desktopToggle.setAttribute('aria-label', label);
-      }
       try {
         localStorage.setItem('qrew_sidebar_collapsed', String(collapsed));
       } catch (e) {}
@@ -486,14 +481,6 @@
 
     if (DOM.sidebarToggle) {
       DOM.sidebarToggle.onclick = (e) => {
-        e.stopPropagation();
-        toggleSidebar();
-      };
-    }
-
-    const desktopToggle = document.getElementById('desktop-sidebar-toggle');
-    if (desktopToggle) {
-      desktopToggle.onclick = (e) => {
         e.stopPropagation();
         toggleSidebar();
       };

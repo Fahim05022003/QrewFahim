@@ -37,24 +37,10 @@
     },
 
     render: (view) => {
-      if (!Qrew.dom.mainContent) return;
-
       if (view === 'table' || !view) {
-        Qrew.dom.mainContent.innerHTML = `
-          <div class="page-container" style="padding: 28px 32px;">
-            <div class="page-header" style="margin-bottom: 24px;">
-              <div class="page-title-group">
-                <h1 class="page-title" style="font-size: 24px; font-weight: 700; color: var(--color-text-primary); margin: 0 0 8px 0;">Table</h1>
-              </div>
-            </div>
-            <div class="card" style="padding: 24px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface);">
-              <div style="font-size: 15px; color: var(--color-text-primary); font-weight: 500;">here UI list table</div>
-            </div>
-          </div>
-        `;
-      } else {
-        Qrew.renderBlankTitledPage(view);
+        return Qrew.renderBlankTitledPage('here UI list table');
       }
+      return Qrew.renderBlankTitledPage(view);
     }
   });
 })();
