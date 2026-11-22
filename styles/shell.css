@@ -758,6 +758,11 @@ body.profile-mode .topbar-profile-brand {
   background-color: #78618A;
 }
 
+.ws-tab-indicator.ui-components,
+.ws-tab-indicator.ui-component {
+  background-color: #4C6EF5;
+}
+
 .ws-tab-indicator.department {
   background-color: #65734B;
 }

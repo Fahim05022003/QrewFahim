@@ -101,6 +101,8 @@
         domainText = `${officeDomain}/office-admin/setting/${activeTab}`;
       } else if (ws === 'office-config') {
         domainText = `app.qrew.com/office-config/setting/${activeTab}`;
+      } else if (ws === 'ui-components') {
+        domainText = `app.qrew.com/ui-components/setting/${activeTab}`;
       } else if (ws === 'department') {
         const officeDomain = Qrew.getOfficeDomain ? Qrew.getOfficeDomain(ctx.office) : 'sst.ctg.com';
         domainText = `${officeDomain}/department/setting/${activeTab}`;
@@ -128,7 +130,7 @@
     if (platformBtn) {
       const ws = Qrew.state.activeWorkspace;
       const isProfile = Qrew.state.currentView === 'profile';
-      const showPlatformBtn = !isProfile && (ws === 'tenant' || ws === 'office' || ws === 'office-admin' || ws === 'office-config' || ws === 'department' || ws === 'member');
+      const showPlatformBtn = !isProfile && (ws === 'tenant' || ws === 'office' || ws === 'office-admin' || ws === 'office-config' || ws === 'ui-components' || ws === 'department' || ws === 'member');
       platformBtn.style.display = showPlatformBtn ? 'inline-flex' : 'none';
     }
   };
@@ -229,6 +231,14 @@
         role: 'Office Admin',
         email: 'jack@sst.com',
         avatar: 'J',
+        avatarBg: 'var(--panel-accent)'
+      };
+    } else if (ws === 'ui-components') {
+      defaultInfo = {
+        name: 'Sakib',
+        role: 'UI Designer',
+        email: 'sakib@qrew.io',
+        avatar: 'S',
         avatarBg: 'var(--panel-accent)'
       };
     } else if (ws === 'department') {

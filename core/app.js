@@ -38,6 +38,12 @@
       primaryAccent: '#78618A',
       lightAccent: '#F0EBF4',
       hoverAccent: '#DFD3EB'
+    },
+    'ui-components': {
+      name: 'UI Components',
+      primaryAccent: '#4C6EF5',
+      lightAccent: '#F0F3FE',
+      hoverAccent: '#E1E7FC'
     }
   };
 
@@ -112,7 +118,7 @@
     applyPanelTheme(workspace) {
       const theme = PANEL_THEMES[workspace] || PANEL_THEMES['platform'];
       document.body.setAttribute('data-workspace', workspace);
-      document.body.classList.remove('ws-platform', 'ws-super-admin', 'ws-tenant', 'ws-office', 'ws-office-admin', 'ws-office-config');
+      document.body.classList.remove('ws-platform', 'ws-super-admin', 'ws-tenant', 'ws-office', 'ws-office-admin', 'ws-office-config', 'ws-department', 'ws-member', 'ws-ui-components');
       document.body.classList.add(`ws-${workspace}`);
 
       if (document.documentElement && document.documentElement.style && document.documentElement.style.setProperty) {
