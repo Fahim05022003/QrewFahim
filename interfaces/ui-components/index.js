@@ -1,6 +1,7 @@
 /**
  * Interface: UI Components Design System
- * Interactive Expense Table with Live Search & Contextual Hover Popups
+ * Interactive Expense Table with Live Search, Excel Column Resizing,
+ * Cell-click Filtering, and Image-Matching Details Modal.
  */
 (() => {
   const Qrew = window.Qrew;
@@ -12,6 +13,7 @@
       spentBy: 'Sakib',
       category: 'Office',
       amount: '$342.00',
+      numericAmount: 342.00,
       date: 'Nov 21, 2026',
       file: 'file1',
       description: 'grh',
@@ -22,6 +24,7 @@
       spentBy: 'Fahim',
       category: 'Office',
       amount: '$342.00',
+      numericAmount: 342.00,
       date: 'Nov 21, 2026',
       file: 'file1',
       description: '-',
@@ -32,6 +35,7 @@
       spentBy: 'Ratul',
       category: 'MMD',
       amount: '$100.00',
+      numericAmount: 100.00,
       date: 'Nov 21, 2026',
       file: 'Schumi 2',
       description: '-',
@@ -42,6 +46,7 @@
       spentBy: 'Soral',
       category: 'Levy Fund',
       amount: '$1000.00',
+      numericAmount: 1000.00,
       date: 'Nov 19, 2026',
       file: 'Schumi 2',
       description: '-',
@@ -50,323 +55,449 @@
   ];
 
   let searchQuery = '';
+  let cellFilter = null; // { col: 'spentBy'|'category'|'file', val: string }
+  let sortConfig = null; // { col: string, dir: 'asc'|'desc' }
 
-  // Contextual Hover Popup Details Dictionaries
-  const SPENT_BY_DETAILS = {
+  // Details Modal Mock Data (Matching User Uploaded Image Layout)
+  const DETAILS_MODAL_DATA = {
+    // Spent By Person details
     'Sakib': {
-      avatar: 'S',
-      title: 'Sakib (Shahriar Khan)',
-      role: 'Platform Owner & Architect',
-      email: 'sakib@qrew.io',
-      dept: 'Operations & Management',
-      totalSpent: '$342.00',
-      approvalLimit: '$10,000 / month',
-      status: 'Verified Platform Owner',
-      location: 'Dhaka Central HQ'
+      title: 'Sakib',
+      status: 'Active',
+      entityType: 'Member',
+      createdAt: 'Nov 21, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'file1', status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$342.00' },
+        { fileName: 'procurement_it_01', status: 'Completed', arrivalDate: 'Nov 18, 2026', expenses: '$450.00' },
+        { fileName: 'qrew_core_specs', status: 'Active', arrivalDate: 'Nov 15, 2026', expenses: '$120.00' }
+      ]
     },
     'Fahim': {
-      avatar: 'F',
-      title: 'Fahim (Gazi Fahim)',
-      role: 'Lead Full-Stack Engineer',
-      email: 'fahim@qrew.io',
-      dept: 'Software Engineering & Cloud',
-      totalSpent: '$342.00',
-      approvalLimit: '$8,000 / month',
-      status: 'Verified Lead Engineer',
-      location: 'Dhaka Tech Hub'
+      title: 'Fahim',
+      status: 'Active',
+      entityType: 'Member',
+      createdAt: 'Nov 21, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'file1', status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$342.00' },
+        { fileName: 'cloud_infra_v2', status: 'Active', arrivalDate: 'Nov 20, 2026', expenses: '$280.00' },
+        { fileName: 'db_cluster_staging', status: 'Completed', arrivalDate: 'Nov 16, 2026', expenses: '$510.00' }
+      ]
     },
     'Ratul': {
-      avatar: 'R',
-      title: 'Ratul (Ratul Hasan)',
-      role: 'Marine Operations Manager',
-      email: 'ratul@qrew.io',
-      dept: 'Marine & Maritime Operations (MMD)',
-      totalSpent: '$100.00',
-      approvalLimit: '$6,500 / month',
-      status: 'Certified Marine Surveyor',
-      location: 'Chittagong Port Branch'
+      title: 'Ratul',
+      status: 'Active',
+      entityType: 'Member',
+      createdAt: 'Nov 21, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'Schumi 2', status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$100.00' },
+        { fileName: 'marine_survey_cert', status: 'Active', arrivalDate: 'Nov 19, 2026', expenses: '$350.00' },
+        { fileName: 'berth_inspection_b4', status: 'Completed', arrivalDate: 'Nov 17, 2026', expenses: '$220.00' }
+      ]
     },
     'Soral': {
-      avatar: 'S',
-      title: 'Soral (Soral Ahmed)',
-      role: 'Finance & Accounts Specialist',
-      email: 'soral@qrew.io',
-      dept: 'Port Tariff & Treasury Administration',
-      totalSpent: '$1,000.00',
-      approvalLimit: '$15,000 / month',
-      status: 'Senior Treasury Officer',
-      location: 'Chittagong Port Treasury'
-    }
-  };
+      title: 'Soral',
+      status: 'Active',
+      entityType: 'Member',
+      createdAt: 'Nov 19, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'Schumi 2', status: 'Active', arrivalDate: 'Nov 19, 2026', expenses: '$1000.00' },
+        { fileName: 'anchorage_levy_cpa', status: 'Active', arrivalDate: 'Nov 14, 2026', expenses: '$1,450.00' },
+        { fileName: 'treasury_tax_vessel', status: 'Completed', arrivalDate: 'Nov 10, 2026', expenses: '$890.00' }
+      ]
+    },
 
-  const CATEGORY_DETAILS = {
+    // Categories details
     'Office': {
-      title: 'Office Operations & Supplies',
-      code: 'EXP-OFF-101',
-      budget: '$4,500.00 / month',
-      utilization: '42% ($1,890.00 utilized)',
-      tax: 'Tax Deductible (VAT 15%)',
-      glAccount: 'GL-6020-OFF',
-      desc: 'Routine office supplies, stationery, equipment maintenance, and facility operational costs.'
+      title: 'Office',
+      status: 'Active',
+      entityType: 'Category',
+      createdAt: 'Nov 01, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'file1', status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$342.00' },
+        { fileName: 'facility_rent_invoice', status: 'Completed', arrivalDate: 'Nov 15, 2026', expenses: '$1,200.00' },
+        { fileName: 'stationery_q4', status: 'Active', arrivalDate: 'Nov 10, 2026', expenses: '$180.00' }
+      ]
     },
     'MMD': {
-      title: 'Marine & Maritime Dept (MMD)',
-      code: 'EXP-MMD-204',
-      budget: '$12,000.00 / month',
-      utilization: '68% ($8,160.00 utilized)',
-      tax: 'Statutory Maritime Tariff',
-      glAccount: 'GL-4100-MMD',
-      desc: 'Mercantile marine inspections, port authority safety certification, and statutory compliance.'
+      title: 'MMD',
+      status: 'Active',
+      entityType: 'Category',
+      createdAt: 'Oct 25, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'Schumi 2', status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$100.00' },
+        { fileName: 'cpa_port_clearance', status: 'Active', arrivalDate: 'Nov 18, 2026', expenses: '$650.00' },
+        { fileName: 'mercantile_marine_fee', status: 'Completed', arrivalDate: 'Nov 12, 2026', expenses: '$400.00' }
+      ]
     },
     'Levy Fund': {
-      title: 'Port Anchorage & Levy Fund',
-      code: 'FUND-LVY-009',
-      budget: '$25,000.00 (Escrowed)',
-      utilization: 'Pre-cleared CPA Account',
-      tax: 'Government Port Tariff Exempt',
-      glAccount: 'GL-7800-LEVY',
-      desc: 'Government mandated anchorage surcharges, port development levies, and vessel berthing fees.'
-    }
-  };
+      title: 'Levy Fund',
+      status: 'Active',
+      entityType: 'Category',
+      createdAt: 'Oct 15, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'Schumi 2', status: 'Active', arrivalDate: 'Nov 19, 2026', expenses: '$1000.00' },
+        { fileName: 'port_anchorage_escrow', status: 'Active', arrivalDate: 'Nov 16, 2026', expenses: '$2,500.00' },
+        { fileName: 'cpa_surcharge_vessel', status: 'Completed', arrivalDate: 'Nov 08, 2026', expenses: '$1,150.00' }
+      ]
+    },
 
-  const FILE_DETAILS = {
+    // Files details
     'file1': {
-      title: 'Chittagong Staging Logistics (file1)',
-      id: 'DOC-2026-0041-A',
-      vessel: 'MV Meghna Express (IMO 9452812)',
-      attached: 'invoice_vendor_342.pdf (1.2 MB)',
-      dept: 'Terminal Logistics Desk',
-      status: 'Active / Under Review',
-      desc: 'Container terminal logistics staging, customs dispatch documentation, and berth voucher.'
+      title: 'file1',
+      status: 'Active',
+      entityType: 'File',
+      createdAt: 'Nov 21, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'file1_manifest_doc', status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$342.00' },
+        { fileName: 'vendor_delivery_receipt', status: 'Completed', arrivalDate: 'Nov 20, 2026', expenses: '$342.00' },
+        { fileName: 'customs_assessment_slip', status: 'Active', arrivalDate: 'Nov 18, 2026', expenses: '$150.00' }
+      ]
     },
     'Schumi 2': {
-      title: 'LPG Tanker Schumi 2 Port Clearance',
-      id: 'DOC-2026-0089-B',
-      vessel: 'LPG Schumi 2 (IMO 9182394)',
-      attached: 'mmd_levy_clearance_1000.pdf (3.4 MB)',
-      dept: 'Harbor Operations & Bunkering',
-      status: 'Cleared & Operational',
-      desc: 'Bunkering replenishment, port authority anchorage inspection, and marine levy certification.'
+      title: 'Schumi 2',
+      status: 'Active',
+      entityType: 'File',
+      createdAt: 'Nov 19, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: 'schumi2_bunkering_levy', status: 'Active', arrivalDate: 'Nov 19, 2026', expenses: '$1000.00' },
+        { fileName: 'schumi2_mmd_survey', status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$100.00' },
+        { fileName: 'harbor_pilot_voucher', status: 'Completed', arrivalDate: 'Nov 17, 2026', expenses: '$480.00' }
+      ]
     }
   };
 
-  // Popover Portal Manager
-  let popoverTimer = null;
+  // Open Image-Matching Details Modal
+  const openDetailsModal = (key, type) => {
+    let modalEl = document.getElementById('custom-details-modal');
+    if (!modalEl) {
+      modalEl = document.createElement('div');
+      modalEl.id = 'custom-details-modal';
+      modalEl.className = 'custom-details-modal-backdrop';
+      document.body.appendChild(modalEl);
 
-  const getOrCreatePopoverPortal = () => {
-    let portal = document.getElementById('ui-table-popover-portal');
-    if (!portal) {
-      portal = document.createElement('div');
-      portal.id = 'ui-table-popover-portal';
-      portal.className = 'ui-popover-portal';
-      document.body.appendChild(portal);
-
-      portal.addEventListener('mouseenter', () => {
-        if (popoverTimer) clearTimeout(popoverTimer);
-      });
-
-      portal.addEventListener('mouseleave', () => {
-        hidePopover();
+      modalEl.addEventListener('click', (e) => {
+        if (e.target === modalEl) closeDetailsModal();
       });
     }
-    return portal;
+
+    const data = DETAILS_MODAL_DATA[key] || {
+      title: key,
+      status: 'Active',
+      entityType: type || 'Client',
+      createdAt: 'Nov 22, 2026',
+      sectionTitle: 'Client Files',
+      subtable: [
+        { fileName: key, status: 'Active', arrivalDate: 'Nov 21, 2026', expenses: '$342.00' }
+      ]
+    };
+
+    const subRowsHtml = data.subtable.map(row => `
+      <tr>
+        <td style="font-weight:600;color:#FFFFFF;">${QrewUI.escapeHtml(row.fileName)}</td>
+        <td><span class="subtable-status-pill">${QrewUI.escapeHtml(row.status)}</span></td>
+        <td style="color:#A39B92;">${QrewUI.escapeHtml(row.arrivalDate)}</td>
+        <td style="font-family:var(--font-mono);font-weight:700;color:#FFFFFF;">${QrewUI.escapeHtml(row.expenses)}</td>
+      </tr>
+    `).join('');
+
+    modalEl.innerHTML = `
+      <div class="custom-details-modal-dialog">
+        <!-- Header -->
+        <div class="modal-card-header">
+          <div class="modal-card-title-group">
+            <h2 class="modal-card-title">${QrewUI.escapeHtml(data.title)}</h2>
+            <span class="modal-status-badge">${QrewUI.escapeHtml(data.status)}</span>
+          </div>
+          <div class="modal-card-actions">
+            <button class="modal-edit-btn" id="modal-edit-action-btn">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+              <span>Edit ${QrewUI.escapeHtml(data.entityType)}</span>
+            </button>
+            <button class="modal-close-icon-btn" id="modal-close-icon-btn" aria-label="Close modal">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Created At Card Box -->
+        <div class="modal-info-box">
+          <div class="modal-info-label">Created At</div>
+          <div class="modal-info-value">${QrewUI.escapeHtml(data.createdAt)}</div>
+        </div>
+
+        <!-- Section: Client Files -->
+        <div class="modal-section-title">${QrewUI.escapeHtml(data.sectionTitle)}</div>
+        <div class="modal-subtable-wrapper">
+          <table class="modal-subtable">
+            <thead>
+              <tr>
+                <th>File Name</th>
+                <th>Status</th>
+                <th>Arrival Date</th>
+                <th>Expenses</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${subRowsHtml}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    modalEl.classList.add('open');
+
+    // Attach Close Listeners
+    const closeBtn = modalEl.querySelector('#modal-close-icon-btn');
+    if (closeBtn) closeBtn.onclick = closeDetailsModal;
+
+    const editBtn = modalEl.querySelector('#modal-edit-action-btn');
+    if (editBtn) {
+      editBtn.onclick = () => {
+        closeDetailsModal();
+        QrewUI.showToast(`Editing ${data.title}...`, 'info');
+      };
+    }
   };
 
-  const showPopover = (target, type, key) => {
-    if (popoverTimer) clearTimeout(popoverTimer);
-    const portal = getOrCreatePopoverPortal();
+  const closeDetailsModal = () => {
+    const modalEl = document.getElementById('custom-details-modal');
+    if (modalEl) modalEl.classList.remove('open');
+  };
 
-    let html = '';
+  // Close modal on Escape
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeDetailsModal();
+      hideCellFilterDropdown();
+    }
+  });
 
-    if (type === 'spent-by') {
-      const data = SPENT_BY_DETAILS[key] || {
-        avatar: key.charAt(0).toUpperCase(),
-        title: key,
-        role: 'Team Member',
-        email: `${key.toLowerCase().replace(/\s+/g, '.')}@qrew.io`,
-        dept: 'Operations',
-        totalSpent: 'N/A',
-        approvalLimit: '$5,000 / month',
-        status: 'Active',
-        location: 'Branch Office'
-      };
+  // Cell Search & Sort Dropdown Manager
+  let activeDropdown = null;
 
-      html = `
-        <div class="popover-header">
-          <div class="popover-avatar">${QrewUI.escapeHtml(data.avatar)}</div>
-          <div>
-            <h4 class="popover-title">${QrewUI.escapeHtml(data.title)}</h4>
-            <div class="popover-subtitle">${QrewUI.escapeHtml(data.role)}</div>
-          </div>
-        </div>
-        <div class="popover-grid">
-          <div class="popover-row">
-            <span class="popover-label">Email:</span>
-            <span class="popover-value">${QrewUI.escapeHtml(data.email)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Department:</span>
-            <span class="popover-value">${QrewUI.escapeHtml(data.dept)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Total Spent:</span>
-            <span class="popover-value" style="color:var(--color-accent);">${QrewUI.escapeHtml(data.totalSpent)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Approval Limit:</span>
-            <span class="popover-value">${QrewUI.escapeHtml(data.approvalLimit)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Account Status:</span>
-            <span class="popover-badge">${QrewUI.escapeHtml(data.status)}</span>
-          </div>
-        </div>
-      `;
-    } else if (type === 'category') {
-      const data = CATEGORY_DETAILS[key] || {
-        title: key,
-        code: `EXP-${key.toUpperCase().slice(0, 3)}-100`,
-        budget: '$5,000.00 / month',
-        utilization: 'Standard',
-        tax: 'Applicable',
-        glAccount: 'GL-6000',
-        desc: 'General organizational category expenditure.'
-      };
-
-      html = `
-        <div class="popover-header">
-          <div class="popover-icon-box">${QrewUI.getIcon('layers')}</div>
-          <div>
-            <h4 class="popover-title">${QrewUI.escapeHtml(data.title)}</h4>
-            <div class="popover-subtitle">GL Code: ${QrewUI.escapeHtml(data.code)}</div>
-          </div>
-        </div>
-        <div class="popover-grid">
-          <div class="popover-row">
-            <span class="popover-label">GL Account:</span>
-            <span class="popover-value">${QrewUI.escapeHtml(data.glAccount)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Monthly Budget:</span>
-            <span class="popover-value">${QrewUI.escapeHtml(data.budget)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Budget Status:</span>
-            <span class="popover-value" style="color:var(--color-accent);">${QrewUI.escapeHtml(data.utilization)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Tax Category:</span>
-            <span class="popover-badge">${QrewUI.escapeHtml(data.tax)}</span>
-          </div>
-        </div>
-        <div class="popover-desc-box">${QrewUI.escapeHtml(data.desc)}</div>
-      `;
-    } else if (type === 'file') {
-      const data = FILE_DETAILS[key] || {
-        title: key,
-        id: `DOC-2026-${key.slice(0, 4).toUpperCase()}`,
-        vessel: 'General Maritime File',
-        attached: 'attachments.pdf',
-        dept: 'Operations Desk',
-        status: 'Active',
-        desc: 'Project documentation and operational vouchers.'
-      };
-
-      html = `
-        <div class="popover-header">
-          <div class="popover-icon-box">${QrewUI.getIcon('file')}</div>
-          <div>
-            <h4 class="popover-title">${QrewUI.escapeHtml(data.title)}</h4>
-            <div class="popover-subtitle">File Reference: ${QrewUI.escapeHtml(data.id)}</div>
-          </div>
-        </div>
-        <div class="popover-grid">
-          <div class="popover-row">
-            <span class="popover-label">Linked Vessel:</span>
-            <span class="popover-value">${QrewUI.escapeHtml(data.vessel)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Assigned Desk:</span>
-            <span class="popover-value">${QrewUI.escapeHtml(data.dept)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">Attached Files:</span>
-            <span class="popover-value" style="font-size:11px;font-family:var(--font-mono);">${QrewUI.escapeHtml(data.attached)}</span>
-          </div>
-          <div class="popover-row">
-            <span class="popover-label">File Status:</span>
-            <span class="popover-badge">${QrewUI.escapeHtml(data.status)}</span>
-          </div>
-        </div>
-        <div class="popover-desc-box">${QrewUI.escapeHtml(data.desc)}</div>
-      `;
+  const showCellFilterDropdown = (triggerBtn, col, currentVal) => {
+    let dropdown = document.getElementById('ui-cell-filter-dropdown');
+    if (!dropdown) {
+      dropdown = document.createElement('div');
+      dropdown.id = 'ui-cell-filter-dropdown';
+      dropdown.className = 'cell-filter-dropdown';
+      document.body.appendChild(dropdown);
     }
 
-    portal.innerHTML = html;
+    const colTitles = {
+      spentBy: 'Spent By',
+      category: 'Category',
+      file: 'File / Project'
+    };
 
-    // Smart Positioning
-    const rect = target.getBoundingClientRect();
-    let top = rect.bottom + 8;
+    dropdown.innerHTML = `
+      <div class="cf-header">Filter & Sort: ${colTitles[col] || col}</div>
+      <div class="cf-input-wrap">
+        <span class="cf-search-icon">${QrewUI.getIcon('search')}</span>
+        <input type="text" class="cf-input" id="cf-column-search" placeholder="Filter by name..." value="">
+      </div>
+      <button class="cf-btn-item" id="cf-sort-asc">
+        <span>↑</span> <span>Sort A to Z</span>
+      </button>
+      <button class="cf-btn-item" id="cf-sort-desc">
+        <span>↓</span> <span>Sort Z to A</span>
+      </button>
+      <div class="cf-divider"></div>
+      <button class="cf-btn-item" id="cf-filter-only">
+        <span>🎯</span> <span>Show only "${QrewUI.escapeHtml(currentVal)}"</span>
+      </button>
+      ${(cellFilter || sortConfig || searchQuery) ? `
+        <button class="cf-btn-item" id="cf-clear-filter" style="color:var(--color-danger);">
+          <span>✕</span> <span>Clear all filters</span>
+        </button>
+      ` : ''}
+    `;
+
+    // Position Dropdown
+    const rect = triggerBtn.getBoundingClientRect();
+    let top = rect.bottom + 6;
     let left = rect.left;
 
-    if (top + 280 > window.innerHeight) {
-      top = Math.max(10, rect.top - 280);
+    if (left + 250 > window.innerWidth) {
+      left = window.innerWidth - 260;
     }
-    if (left + 330 > window.innerWidth) {
-      left = window.innerWidth - 340;
+    if (top + 220 > window.innerHeight) {
+      top = rect.top - 210;
     }
 
-    portal.style.top = `${top}px`;
-    portal.style.left = `${Math.max(16, left)}px`;
-    portal.classList.add('visible');
+    dropdown.style.top = `${top}px`;
+    dropdown.style.left = `${Math.max(10, left)}px`;
+    dropdown.classList.add('show');
+    activeDropdown = dropdown;
+
+    const searchInput = dropdown.querySelector('#cf-column-search');
+    if (searchInput) {
+      setTimeout(() => searchInput.focus(), 50);
+      searchInput.oninput = (e) => {
+        searchQuery = e.target.value;
+        const mainSearch = document.getElementById('expense-table-search');
+        if (mainSearch) mainSearch.value = searchQuery;
+        renderTableRows();
+      };
+    }
+
+    const sortAscBtn = dropdown.querySelector('#cf-sort-asc');
+    if (sortAscBtn) {
+      sortAscBtn.onclick = () => {
+        sortConfig = { col, dir: 'asc' };
+        hideCellFilterDropdown();
+        renderTableRows();
+        QrewUI.showToast(`Sorted by ${colTitles[col]} (A → Z)`, 'info');
+      };
+    }
+
+    const sortDescBtn = dropdown.querySelector('#cf-sort-desc');
+    if (sortDescBtn) {
+      sortDescBtn.onclick = () => {
+        sortConfig = { col, dir: 'desc' };
+        hideCellFilterDropdown();
+        renderTableRows();
+        QrewUI.showToast(`Sorted by ${colTitles[col]} (Z → A)`, 'info');
+      };
+    }
+
+    const filterOnlyBtn = dropdown.querySelector('#cf-filter-only');
+    if (filterOnlyBtn) {
+      filterOnlyBtn.onclick = () => {
+        cellFilter = { col, val: currentVal };
+        hideCellFilterDropdown();
+        renderTableRows();
+        QrewUI.showToast(`Filtered by ${colTitles[col]}: "${currentVal}"`, 'info');
+      };
+    }
+
+    const clearBtn = dropdown.querySelector('#cf-clear-filter');
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        cellFilter = null;
+        sortConfig = null;
+        searchQuery = '';
+        const mainSearch = document.getElementById('expense-table-search');
+        if (mainSearch) mainSearch.value = '';
+        hideCellFilterDropdown();
+        renderTableRows();
+        QrewUI.showToast('All filters cleared', 'info');
+      };
+    }
   };
 
-  const hidePopover = () => {
-    if (popoverTimer) clearTimeout(popoverTimer);
-    popoverTimer = setTimeout(() => {
-      const portal = document.getElementById('ui-table-popover-portal');
-      if (portal) portal.classList.remove('visible');
-    }, 150);
+  const hideCellFilterDropdown = () => {
+    const dropdown = document.getElementById('ui-cell-filter-dropdown');
+    if (dropdown) dropdown.classList.remove('show');
+    activeDropdown = null;
   };
+
+  // Close dropdown on click outside
+  document.addEventListener('click', (e) => {
+    if (activeDropdown && !activeDropdown.contains(e.target) && !e.target.closest('.cell-search-btn')) {
+      hideCellFilterDropdown();
+    }
+  });
 
   // Render Table Rows
   const renderTableRows = () => {
     const tbody = document.getElementById('expense-table-body');
     const badge = document.getElementById('ui-table-badge');
+    const filterBarContainer = document.getElementById('ui-active-filter-container');
     if (!tbody) return;
 
-    const query = searchQuery.trim().toLowerCase();
-    const activeExpenses = expenses.filter(e => !e.archived);
-    const filtered = activeExpenses.filter(item => {
-      if (!query) return true;
-      return (
-        item.spentBy.toLowerCase().includes(query) ||
-        item.category.toLowerCase().includes(query) ||
-        item.amount.toLowerCase().includes(query) ||
-        item.date.toLowerCase().includes(query) ||
-        item.file.toLowerCase().includes(query) ||
-        item.description.toLowerCase().includes(query)
-      );
-    });
+    let list = expenses.filter(e => !e.archived);
 
-    if (badge) {
-      badge.textContent = `Showing ${filtered.length} of ${activeExpenses.length} records`;
+    // 1. In-cell specific filter
+    if (cellFilter) {
+      list = list.filter(item => item[cellFilter.col] === cellFilter.val);
     }
 
-    if (filtered.length === 0) {
+    // 2. Global search filter
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      list = list.filter(item =>
+        item.spentBy.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        item.amount.toLowerCase().includes(q) ||
+        item.date.toLowerCase().includes(q) ||
+        item.file.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q)
+      );
+    }
+
+    // 3. Sorting
+    if (sortConfig) {
+      list.sort((a, b) => {
+        let valA = a[sortConfig.col] || '';
+        let valB = b[sortConfig.col] || '';
+        if (sortConfig.col === 'amount') {
+          valA = a.numericAmount || 0;
+          valB = b.numericAmount || 0;
+          return sortConfig.dir === 'asc' ? valA - valB : valB - valA;
+        }
+        return sortConfig.dir === 'asc'
+          ? String(valA).localeCompare(String(valB))
+          : String(valB).localeCompare(String(valA));
+      });
+    }
+
+    // Update active filter banner
+    if (filterBarContainer) {
+      if (cellFilter) {
+        const colLabels = { spentBy: 'Spent By', category: 'Category', file: 'File / Project' };
+        filterBarContainer.innerHTML = `
+          <div class="ui-active-filter-bar">
+            <span>Filtering records where</span>
+            <span class="filter-badge-pill">${colLabels[cellFilter.col] || cellFilter.col} = "${QrewUI.escapeHtml(cellFilter.val)}"</span>
+            <span style="color:var(--color-text-muted);font-size:12px;">(${list.length} records shown)</span>
+            <button class="btn-clear-filter" id="btn-clear-active-filter">Clear Filter ✕</button>
+          </div>
+        `;
+        const clearBtn = filterBarContainer.querySelector('#btn-clear-active-filter');
+        if (clearBtn) {
+          clearBtn.onclick = () => {
+            cellFilter = null;
+            renderTableRows();
+            QrewUI.showToast('Filter reset. Showing all records.', 'info');
+          };
+        }
+      } else {
+        filterBarContainer.innerHTML = '';
+      }
+    }
+
+    if (badge) {
+      const totalCount = expenses.filter(e => !e.archived).length;
+      badge.textContent = `Showing ${list.length} of ${totalCount} records`;
+    }
+
+    if (list.length === 0) {
       tbody.innerHTML = `
         <tr>
           <td colspan="6" style="text-align:center;padding:48px 20px;">
             <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No matching records found</div>
-            <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">No expense items match your query "${QrewUI.escapeHtml(searchQuery)}"</div>
-            <button class="btn btn-secondary btn-sm" id="btn-clear-search">Clear Search</button>
+            <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Try clearing filters or search query</div>
+            <button class="btn btn-secondary btn-sm" id="btn-clear-search-empty">Reset All Filters</button>
           </td>
         </tr>
       `;
-      const clearBtn = document.getElementById('btn-clear-search');
-      if (clearBtn) {
-        clearBtn.onclick = () => {
+      const clearEmptyBtn = document.getElementById('btn-clear-search-empty');
+      if (clearEmptyBtn) {
+        clearEmptyBtn.onclick = () => {
           searchQuery = '';
+          cellFilter = null;
+          sortConfig = null;
           const searchInput = document.getElementById('expense-table-search');
           if (searchInput) searchInput.value = '';
           renderTableRows();
@@ -375,80 +506,194 @@
       return;
     }
 
-    tbody.innerHTML = filtered.map(item => `
-      <tr data-id="${item.id}">
-        <!-- Spent By -->
-        <td>
-          <span class="hover-target" data-popover-type="spent-by" data-popover-key="${QrewUI.escapeHtml(item.spentBy)}" title="Hover to view person details">
-            ${QrewUI.escapeHtml(item.spentBy)}
-          </span>
-        </td>
+    tbody.innerHTML = list.map(item => {
+      const isSpentByActive = cellFilter && cellFilter.col === 'spentBy' && cellFilter.val === item.spentBy;
+      const isCategoryActive = cellFilter && cellFilter.col === 'category' && cellFilter.val === item.category;
+      const isFileActive = cellFilter && cellFilter.col === 'file' && cellFilter.val === item.file;
 
-        <!-- Category -->
-        <td>
-          <span class="hover-target category-pill" data-popover-type="category" data-popover-key="${QrewUI.escapeHtml(item.category)}" title="Hover to view category details">
-            ${QrewUI.escapeHtml(item.category)}
-          </span>
-        </td>
+      return `
+        <tr data-id="${item.id}">
+          <!-- Spent By -->
+          <td class="filterable-cell ${isSpentByActive ? 'cell-filter-active' : ''}" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Click cell area to filter by ${QrewUI.escapeHtml(item.spentBy)}">
+            <div class="cell-inner-flex">
+              <span class="cell-text-interactive" data-action="details" data-type="Member" data-key="${QrewUI.escapeHtml(item.spentBy)}" title="Click text to view details popup">
+                ${QrewUI.escapeHtml(item.spentBy)}
+              </span>
+              <button class="cell-search-btn" data-action="search" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Search & Sort by Spent By">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </button>
+            </div>
+          </td>
 
-        <!-- Amount -->
-        <td style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);">
-          ${QrewUI.escapeHtml(item.amount)}
-        </td>
+          <!-- Category -->
+          <td class="filterable-cell ${isCategoryActive ? 'cell-filter-active' : ''}" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Click cell area to filter by ${QrewUI.escapeHtml(item.category)}">
+            <div class="cell-inner-flex">
+              <span class="cell-text-interactive category-badge" data-action="details" data-type="Category" data-key="${QrewUI.escapeHtml(item.category)}" title="Click text to view details popup">
+                ${QrewUI.escapeHtml(item.category)}
+              </span>
+              <button class="cell-search-btn" data-action="search" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Search & Sort by Category">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </button>
+            </div>
+          </td>
 
-        <!-- Date -->
-        <td style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;">
-          ${QrewUI.escapeHtml(item.date)}
-        </td>
+          <!-- Amount -->
+          <td style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);">
+            ${QrewUI.escapeHtml(item.amount)}
+          </td>
 
-        <!-- File / Project -->
-        <td>
-          <span class="hover-target file-pill" data-popover-type="file" data-popover-key="${QrewUI.escapeHtml(item.file)}" title="Hover to view file details">
-            ${QrewUI.escapeHtml(item.file)}
-          </span>
-        </td>
+          <!-- Date -->
+          <td style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;">
+            ${QrewUI.escapeHtml(item.date)}
+          </td>
 
-        <!-- Edit / Archive Actions -->
-        <td>
-          <div class="ui-table-actions">
-            <button class="btn-action-pill edit-btn" data-action="edit" data-id="${item.id}" title="Edit expense record">
-              ${QrewUI.getIcon('edit')}
-              <span>Edit</span>
-            </button>
-            <button class="btn-action-pill archive-btn" data-action="archive" data-id="${item.id}" title="Archive expense record">
-              ${QrewUI.getIcon('trash')}
-              <span>Archive</span>
-            </button>
-          </div>
-        </td>
-      </tr>
-    `).join('');
+          <!-- File / Project -->
+          <td class="filterable-cell ${isFileActive ? 'cell-filter-active' : ''}" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Click cell area to filter by ${QrewUI.escapeHtml(item.file)}">
+            <div class="cell-inner-flex">
+              <span class="cell-text-interactive file-badge" data-action="details" data-type="File" data-key="${QrewUI.escapeHtml(item.file)}" title="Click text to view details popup">
+                ${QrewUI.escapeHtml(item.file)}
+              </span>
+              <button class="cell-search-btn" data-action="search" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Search & Sort by File">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              </button>
+            </div>
+          </td>
 
-    // Attach Hover Listeners
-    tbody.querySelectorAll('.hover-target').forEach(el => {
-      el.addEventListener('mouseenter', (e) => {
-        const type = el.getAttribute('data-popover-type');
-        const key = el.getAttribute('data-popover-key');
-        showPopover(el, type, key);
-      });
+          <!-- Edit / Archive Actions -->
+          <td>
+            <div class="ui-table-actions">
+              <button class="btn-action-pill edit-btn" data-action="edit" data-id="${item.id}" title="Edit expense record">
+                ${QrewUI.getIcon('edit')}
+                <span>Edit</span>
+              </button>
+              <button class="btn-action-pill archive-btn" data-action="archive" data-id="${item.id}" title="Archive expense record">
+                ${QrewUI.getIcon('trash')}
+                <span>Archive</span>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
 
-      el.addEventListener('mouseleave', () => {
-        hidePopover();
+    // Attach Cell Click Event (Cell Area vs Text Link vs Search Button)
+    tbody.querySelectorAll('td.filterable-cell').forEach(td => {
+      td.addEventListener('click', (e) => {
+        // 1. Text Click -> Details Modal
+        const textTarget = e.target.closest('.cell-text-interactive');
+        if (textTarget) {
+          e.stopPropagation();
+          const key = textTarget.getAttribute('data-key');
+          const type = textTarget.getAttribute('data-type');
+          openDetailsModal(key, type);
+          return;
+        }
+
+        // 2. Right-side Search Button Click -> In-cell Dropdown
+        const searchBtnTarget = e.target.closest('.cell-search-btn');
+        if (searchBtnTarget) {
+          e.stopPropagation();
+          const col = searchBtnTarget.getAttribute('data-col');
+          const val = searchBtnTarget.getAttribute('data-val');
+          showCellFilterDropdown(searchBtnTarget, col, val);
+          return;
+        }
+
+        // 3. Cell Area Click -> Filter by this value (Hide other records)
+        const col = td.getAttribute('data-col');
+        const val = td.getAttribute('data-val');
+        if (!col || !val) return;
+
+        if (cellFilter && cellFilter.col === col && cellFilter.val === val) {
+          // Toggle off
+          cellFilter = null;
+          renderTableRows();
+          QrewUI.showToast(`Filter removed. Showing all records.`, 'info');
+        } else {
+          // Filter to only this record
+          cellFilter = { col, val };
+          renderTableRows();
+          const colLabels = { spentBy: 'Spent By', category: 'Category', file: 'File' };
+          QrewUI.showToast(`Filtered by ${colLabels[col] || col}: "${val}" (click cell again to clear)`, 'info');
+        }
       });
     });
 
-    // Attach Edit & Archive Listeners
+    // Attach Edit & Archive Handlers
     tbody.querySelectorAll('button[data-action="edit"]').forEach(btn => {
-      btn.onclick = () => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
         const id = btn.getAttribute('data-id');
         openEditModal(id);
       };
     });
 
     tbody.querySelectorAll('button[data-action="archive"]').forEach(btn => {
-      btn.onclick = () => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
         const id = btn.getAttribute('data-id');
         archiveRecord(id);
+      };
+    });
+  };
+
+  // MS Excel Column Resizing Handler
+  const setupExcelColumnResizing = () => {
+    const table = document.getElementById('expense-data-table');
+    if (!table) return;
+
+    const headers = table.querySelectorAll('thead th.resizable-th');
+
+    headers.forEach((th) => {
+      const resizer = th.querySelector('.col-resizer');
+      if (!resizer) return;
+
+      let startX = 0;
+      let startWidth = 0;
+
+      const onMouseDown = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        startX = e.pageX;
+        startWidth = th.offsetWidth;
+
+        resizer.classList.add('resizing');
+        document.body.classList.add('is-resizing-col');
+
+        const onMouseMove = (moveEvent) => {
+          const diff = moveEvent.pageX - startX;
+          const newWidth = Math.max(90, startWidth + diff);
+          th.style.width = `${newWidth}px`;
+        };
+
+        const onMouseUp = () => {
+          resizer.classList.remove('resizing');
+          document.body.classList.remove('is-resizing-col');
+          document.removeEventListener('mousemove', onMouseMove);
+          document.removeEventListener('mouseup', onMouseUp);
+        };
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+      };
+
+      resizer.addEventListener('mousedown', onMouseDown);
+
+      // Double-click to auto reset column width (like Excel)
+      resizer.addEventListener('dblclick', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        th.style.width = '';
+      });
+    });
+
+    // Header Search Buttons
+    table.querySelectorAll('.th-search-btn').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const col = btn.getAttribute('data-col');
+        showCellFilterDropdown(btn, col, '');
       };
     });
   };
@@ -507,6 +752,8 @@
             item.spentBy = modalEl.querySelector('#edit-spent-by').value.trim() || item.spentBy;
             item.category = modalEl.querySelector('#edit-category').value;
             item.amount = modalEl.querySelector('#edit-amount').value.trim() || item.amount;
+            const parsedNum = parseFloat(item.amount.replace(/[^0-9.]/g, ''));
+            if (!isNaN(parsedNum)) item.numericAmount = parsedNum;
             item.date = modalEl.querySelector('#edit-date').value.trim() || item.date;
             item.file = modalEl.querySelector('#edit-file').value.trim() || item.file;
             item.description = modalEl.querySelector('#edit-desc').value.trim() || '-';
@@ -586,6 +833,9 @@
               </div>
             </div>
 
+            <!-- Active Filter Banner (Dynamic) -->
+            <div id="ui-active-filter-container"></div>
+
             <!-- Toolbar: Search Input & Stats Badge -->
             <div class="ui-table-toolbar">
               <div class="ui-search-wrap">
@@ -604,17 +854,61 @@
               </div>
             </div>
 
-            <!-- Data Table -->
+            <!-- Modern Data Table with Excel Column Resizing -->
             <div class="ui-data-table-wrapper">
-              <table class="ui-data-table">
+              <table class="ui-data-table" id="expense-data-table">
                 <thead>
                   <tr>
-                    <th>Spent By</th>
-                    <th>Category</th>
-                    <th>Amount</th>
-                    <th>Date</th>
-                    <th>File / Project</th>
-                    <th>Edit / Archive</th>
+                    <th class="resizable-th" data-col="spentBy" style="width: 220px;">
+                      <div class="th-header-inner">
+                        <span class="th-title-text">Spent By</span>
+                        <button class="cell-search-btn th-search-btn" data-col="spentBy" title="Filter / Sort Spent By">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                        </button>
+                      </div>
+                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                    </th>
+
+                    <th class="resizable-th" data-col="category" style="width: 170px;">
+                      <div class="th-header-inner">
+                        <span class="th-title-text">Category</span>
+                        <button class="cell-search-btn th-search-btn" data-col="category" title="Filter / Sort Category">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                        </button>
+                      </div>
+                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                    </th>
+
+                    <th class="resizable-th" data-col="amount" style="width: 130px;">
+                      <div class="th-header-inner">
+                        <span class="th-title-text">Amount</span>
+                      </div>
+                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                    </th>
+
+                    <th class="resizable-th" data-col="date" style="width: 150px;">
+                      <div class="th-header-inner">
+                        <span class="th-title-text">Date</span>
+                      </div>
+                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                    </th>
+
+                    <th class="resizable-th" data-col="file" style="width: 190px;">
+                      <div class="th-header-inner">
+                        <span class="th-title-text">File / Project</span>
+                        <button class="cell-search-btn th-search-btn" data-col="file" title="Filter / Sort File">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                        </button>
+                      </div>
+                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                    </th>
+
+                    <th class="resizable-th" data-col="actions" style="width: 170px;">
+                      <div class="th-header-inner">
+                        <span class="th-title-text">Edit / Archive</span>
+                      </div>
+                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                    </th>
                   </tr>
                 </thead>
                 <tbody id="expense-table-body">
@@ -635,6 +929,7 @@
         }
 
         renderTableRows();
+        setupExcelColumnResizing();
       } else {
         Qrew.renderBlankTitledPage(view);
       }
