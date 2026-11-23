@@ -1170,7 +1170,7 @@
                     <!-- Actions Column -->
                     <th class="resizable-th" data-col="actions" style="width: 170px;">
                       <div class="th-header-inner">
-                        <span class="th-title-text">Edit / Archive</span>
+                        <span class="th-title-text">Action</span>
                       </div>
                       <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
                     </th>
