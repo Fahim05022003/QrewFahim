@@ -302,8 +302,8 @@ body.is-resizing-col * {
   text-decoration-color: var(--color-accent);
 }
 
-/* Small In-Cell / In-Header Search Button */
-.cell-search-btn {
+/* Small In-Header Search Button */
+.th-search-btn {
   background: transparent;
   border: 1px solid transparent;
   color: var(--color-text-muted);
@@ -314,15 +314,14 @@ body.is-resizing-col * {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0.6;
+  opacity: 0.7;
   transition: all var(--transition-fast);
   flex-shrink: 0;
   padding: 0;
 }
 
-.filterable-cell:hover .cell-search-btn,
-.resizable-th:hover .cell-search-btn,
-.cell-search-btn:hover {
+.resizable-th:hover .th-search-btn,
+.th-search-btn:hover {
   opacity: 1;
   background-color: var(--color-surface);
   border-color: var(--color-border);

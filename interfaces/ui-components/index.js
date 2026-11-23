@@ -282,10 +282,10 @@
     }
   });
 
-  // Cell Search & Sort Dropdown Manager
+  // Header Search & Sort Dropdown Manager
   let activeDropdown = null;
 
-  const showCellFilterDropdown = (triggerBtn, col, currentVal) => {
+  const showCellFilterDropdown = (triggerBtn, col) => {
     let dropdown = document.getElementById('ui-cell-filter-dropdown');
     if (!dropdown) {
       dropdown = document.createElement('div');
@@ -300,11 +300,14 @@
       file: 'File / Project'
     };
 
+    // Get unique non-archived values for this column
+    const uniqueValues = Array.from(new Set(expenses.filter(e => !e.archived).map(e => e[col])));
+
     dropdown.innerHTML = `
-      <div class="cf-header">Filter & Sort: ${colTitles[col] || col}</div>
+      <div class="cf-header">Search & Sort: ${colTitles[col] || col}</div>
       <div class="cf-input-wrap">
         <span class="cf-search-icon">${QrewUI.getIcon('search')}</span>
-        <input type="text" class="cf-input" id="cf-column-search" placeholder="Filter by name..." value="">
+        <input type="text" class="cf-input" id="cf-column-search" placeholder="Search ${colTitles[col]}..." value="${searchQuery}">
       </div>
       <button class="cf-btn-item" id="cf-sort-asc">
         <span>↑</span> <span>Sort A to Z</span>
@@ -313,10 +316,17 @@
         <span>↓</span> <span>Sort Z to A</span>
       </button>
       <div class="cf-divider"></div>
-      <button class="cf-btn-item" id="cf-filter-only">
-        <span>🎯</span> <span>Show only "${QrewUI.escapeHtml(currentVal)}"</span>
-      </button>
+      <div style="font-size:11px;color:var(--color-text-muted);font-weight:600;margin:6px 0 4px 6px;">FILTER BY VALUE:</div>
+      <div class="cf-values-list" style="max-height:120px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;">
+        ${uniqueValues.map(val => `
+          <button class="cf-btn-item cf-val-btn" data-val="${QrewUI.escapeHtml(val)}" style="${cellFilter && cellFilter.col === col && cellFilter.val === val ? 'font-weight:700;color:var(--color-accent);' : ''}">
+            <span>${cellFilter && cellFilter.col === col && cellFilter.val === val ? '✓' : '•'}</span>
+            <span>${QrewUI.escapeHtml(val)}</span>
+          </button>
+        `).join('')}
+      </div>
       ${(cellFilter || sortConfig || searchQuery) ? `
+        <div class="cf-divider"></div>
         <button class="cf-btn-item" id="cf-clear-filter" style="color:var(--color-danger);">
           <span>✕</span> <span>Clear all filters</span>
         </button>
@@ -331,8 +341,8 @@
     if (left + 250 > window.innerWidth) {
       left = window.innerWidth - 260;
     }
-    if (top + 220 > window.innerHeight) {
-      top = rect.top - 210;
+    if (top + 260 > window.innerHeight) {
+      top = rect.top - 250;
     }
 
     dropdown.style.top = `${top}px`;
@@ -371,15 +381,20 @@
       };
     }
 
-    const filterOnlyBtn = dropdown.querySelector('#cf-filter-only');
-    if (filterOnlyBtn) {
-      filterOnlyBtn.onclick = () => {
-        cellFilter = { col, val: currentVal };
+    dropdown.querySelectorAll('.cf-val-btn').forEach(btn => {
+      btn.onclick = () => {
+        const val = btn.getAttribute('data-val');
+        if (cellFilter && cellFilter.col === col && cellFilter.val === val) {
+          cellFilter = null;
+          QrewUI.showToast(`Filter removed. Showing all records.`, 'info');
+        } else {
+          cellFilter = { col, val };
+          QrewUI.showToast(`Filtered by ${colTitles[col]}: "${val}"`, 'info');
+        }
         hideCellFilterDropdown();
         renderTableRows();
-        QrewUI.showToast(`Filtered by ${colTitles[col]}: "${currentVal}"`, 'info');
       };
-    }
+    });
 
     const clearBtn = dropdown.querySelector('#cf-clear-filter');
     if (clearBtn) {
@@ -404,7 +419,7 @@
 
   // Close dropdown on click outside
   document.addEventListener('click', (e) => {
-    if (activeDropdown && !activeDropdown.contains(e.target) && !e.target.closest('.cell-search-btn')) {
+    if (activeDropdown && !activeDropdown.contains(e.target) && !e.target.closest('.th-search-btn')) {
       hideCellFilterDropdown();
     }
   });
@@ -514,27 +529,17 @@
       return `
         <tr data-id="${item.id}">
           <!-- Spent By -->
-          <td class="filterable-cell ${isSpentByActive ? 'cell-filter-active' : ''}" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Click cell area to filter by ${QrewUI.escapeHtml(item.spentBy)}">
-            <div class="cell-inner-flex">
-              <span class="cell-text-interactive" data-action="details" data-type="Member" data-key="${QrewUI.escapeHtml(item.spentBy)}" title="Click text to view details popup">
-                ${QrewUI.escapeHtml(item.spentBy)}
-              </span>
-              <button class="cell-search-btn" data-action="search" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Search & Sort by Spent By">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              </button>
-            </div>
+          <td class="filterable-cell ${isSpentByActive ? 'cell-filter-active' : ''}" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.spentBy)}">
+            <span class="cell-text-interactive" data-action="details" data-type="Member" data-key="${QrewUI.escapeHtml(item.spentBy)}" title="Click to view details modal">
+              ${QrewUI.escapeHtml(item.spentBy)}
+            </span>
           </td>
 
           <!-- Category -->
-          <td class="filterable-cell ${isCategoryActive ? 'cell-filter-active' : ''}" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Click cell area to filter by ${QrewUI.escapeHtml(item.category)}">
-            <div class="cell-inner-flex">
-              <span class="cell-text-interactive category-badge" data-action="details" data-type="Category" data-key="${QrewUI.escapeHtml(item.category)}" title="Click text to view details popup">
-                ${QrewUI.escapeHtml(item.category)}
-              </span>
-              <button class="cell-search-btn" data-action="search" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Search & Sort by Category">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              </button>
-            </div>
+          <td class="filterable-cell ${isCategoryActive ? 'cell-filter-active' : ''}" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.category)}">
+            <span class="cell-text-interactive category-badge" data-action="details" data-type="Category" data-key="${QrewUI.escapeHtml(item.category)}" title="Click to view details modal">
+              ${QrewUI.escapeHtml(item.category)}
+            </span>
           </td>
 
           <!-- Amount -->
@@ -548,15 +553,10 @@
           </td>
 
           <!-- File / Project -->
-          <td class="filterable-cell ${isFileActive ? 'cell-filter-active' : ''}" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Click cell area to filter by ${QrewUI.escapeHtml(item.file)}">
-            <div class="cell-inner-flex">
-              <span class="cell-text-interactive file-badge" data-action="details" data-type="File" data-key="${QrewUI.escapeHtml(item.file)}" title="Click text to view details popup">
-                ${QrewUI.escapeHtml(item.file)}
-              </span>
-              <button class="cell-search-btn" data-action="search" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Search & Sort by File">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              </button>
-            </div>
+          <td class="filterable-cell ${isFileActive ? 'cell-filter-active' : ''}" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.file)}">
+            <span class="cell-text-interactive file-badge" data-action="details" data-type="File" data-key="${QrewUI.escapeHtml(item.file)}" title="Click to view details modal">
+              ${QrewUI.escapeHtml(item.file)}
+            </span>
           </td>
 
           <!-- Edit / Archive Actions -->
@@ -576,7 +576,7 @@
       `;
     }).join('');
 
-    // Attach Cell Click Event (Cell Area vs Text Link vs Search Button)
+    // Attach Cell Click Event (Cell Area vs Text Link)
     tbody.querySelectorAll('td.filterable-cell').forEach(td => {
       td.addEventListener('click', (e) => {
         // 1. Text Click -> Details Modal
@@ -589,17 +589,7 @@
           return;
         }
 
-        // 2. Right-side Search Button Click -> In-cell Dropdown
-        const searchBtnTarget = e.target.closest('.cell-search-btn');
-        if (searchBtnTarget) {
-          e.stopPropagation();
-          const col = searchBtnTarget.getAttribute('data-col');
-          const val = searchBtnTarget.getAttribute('data-val');
-          showCellFilterDropdown(searchBtnTarget, col, val);
-          return;
-        }
-
-        // 3. Cell Area Click -> Filter by this value (Hide other records)
+        // 2. Cell Area Click (outside the text field but inside the cell) -> Filter by this value
         const col = td.getAttribute('data-col');
         const val = td.getAttribute('data-val');
         if (!col || !val) return;
@@ -613,7 +603,7 @@
           // Filter to only this record
           cellFilter = { col, val };
           renderTableRows();
-          const colLabels = { spentBy: 'Spent By', category: 'Category', file: 'File' };
+          const colLabels = { spentBy: 'Spent By', category: 'Category', file: 'File / Project' };
           QrewUI.showToast(`Filtered by ${colLabels[col] || col}: "${val}" (click cell again to clear)`, 'info');
         }
       });
