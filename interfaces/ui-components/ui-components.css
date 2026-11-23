@@ -239,7 +239,40 @@ body.is-resizing-col * {
 
 .filterable-cell.cell-filter-active {
   background-color: var(--panel-accent-light, #F5EAE4) !important;
-  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+  box-shadow: inset 0 0 0 2px var(--color-accent) !important;
+}
+
+[data-theme="dark"] .filterable-cell.cell-filter-active {
+  background-color: rgba(158, 83, 52, 0.25) !important;
+  box-shadow: inset 0 0 0 2px var(--color-accent) !important;
+}
+
+/* Record ID Badge */
+.record-id-badge {
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--color-border-subtle);
+  display: inline-block;
+  letter-spacing: 0.3px;
+}
+
+/* Search Term Match Highlighting */
+.search-highlight {
+  background-color: #FDE68A;
+  color: #1F1D1A;
+  padding: 1px 2px;
+  border-radius: 2px;
+  font-weight: 700;
+}
+
+[data-theme="dark"] .search-highlight {
+  background-color: #8C531B;
+  color: #FFF3E0;
 }
 
 /* Cell Flex Layout (Text + Right Search Trigger) */
@@ -302,12 +335,27 @@ body.is-resizing-col * {
   text-decoration-color: var(--color-accent);
 }
 
-/* Small In-Header Search Button & Inline Input */
+/* Small In-Header Search Button & Inline Input - Hidden by default, visible on th hover */
 .th-search-container {
   display: inline-flex;
   align-items: center;
   position: relative;
   flex-shrink: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--transition-fast), visibility var(--transition-fast);
+}
+
+.resizable-th:hover .th-search-container {
+  opacity: 1;
+  visibility: visible;
+}
+
+.th-search-container.is-open,
+.th-search-container:focus-within,
+.th-search-container.has-active-filter {
+  opacity: 1 !important;
+  visibility: visible !important;
 }
 
 .th-search-btn {
