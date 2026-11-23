@@ -717,34 +717,78 @@
     });
   };
 
-  // MS Excel Column Resizing Handler
+  // MS Excel Column Resizing Handler (Independent Column Resizing)
   const setupExcelColumnResizing = () => {
     const table = document.getElementById('expense-data-table');
     if (!table) return;
 
-    const headers = table.querySelectorAll('thead th.resizable-th');
+    const headers = Array.from(table.querySelectorAll('thead th.resizable-th'));
+    if (headers.length === 0) return;
+
+    const defaultWidths = {
+      recordId: 140,
+      spentBy: 220,
+      category: 170,
+      amount: 135,
+      date: 150,
+      file: 190,
+      actions: 170
+    };
+
+    // Helper to lock current widths of all columns so other columns never flex or shrink
+    const lockAllColumnWidths = () => {
+      let totalWidth = 0;
+      headers.forEach(h => {
+        const w = Math.round(h.getBoundingClientRect().width);
+        h.style.width = `${w}px`;
+        h.style.minWidth = `${w}px`;
+        h.style.maxWidth = `${w}px`;
+        totalWidth += w;
+      });
+      table.style.width = `${totalWidth}px`;
+      table.style.minWidth = '0';
+    };
+
+    // Lock widths once layout is rendered
+    requestAnimationFrame(() => {
+      lockAllColumnWidths();
+    });
 
     headers.forEach((th) => {
       const resizer = th.querySelector('.col-resizer');
       if (!resizer) return;
+      const col = th.getAttribute('data-col');
 
       let startX = 0;
       let startWidth = 0;
+      let startTableWidth = 0;
 
       const onMouseDown = (e) => {
         e.preventDefault();
         e.stopPropagation();
 
+        // Ensure all columns have their exact current pixel widths locked
+        lockAllColumnWidths();
+
         startX = e.pageX;
-        startWidth = th.offsetWidth;
+        startWidth = Math.round(th.getBoundingClientRect().width);
+        startTableWidth = Math.round(table.getBoundingClientRect().width);
 
         resizer.classList.add('resizing');
         document.body.classList.add('is-resizing-col');
 
         const onMouseMove = (moveEvent) => {
           const diff = moveEvent.pageX - startX;
-          const newWidth = Math.max(90, startWidth + diff);
+          const newWidth = Math.max(65, startWidth + diff);
+          const delta = newWidth - startWidth;
+
+          // Update ONLY this column's width constraints
           th.style.width = `${newWidth}px`;
+          th.style.minWidth = `${newWidth}px`;
+          th.style.maxWidth = `${newWidth}px`;
+
+          // Adjust total table width by the exact delta so other columns never change size
+          table.style.width = `${startTableWidth + delta}px`;
         };
 
         const onMouseUp = () => {
@@ -764,7 +808,17 @@
       resizer.addEventListener('dblclick', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        th.style.width = '';
+
+        const defW = defaultWidths[col] || 150;
+        const curW = Math.round(th.getBoundingClientRect().width);
+        const delta = defW - curW;
+
+        th.style.width = `${defW}px`;
+        th.style.minWidth = `${defW}px`;
+        th.style.maxWidth = `${defW}px`;
+
+        const curTableW = Math.round(table.getBoundingClientRect().width);
+        table.style.width = `${curTableW + delta}px`;
       });
     });
   };

@@ -133,11 +133,13 @@
 }
 
 .ui-data-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   text-align: left;
   font-size: 13.5px;
   table-layout: fixed;
+  box-sizing: border-box;
 }
 
 .ui-data-table th {
@@ -152,6 +154,7 @@
   white-space: nowrap;
   position: relative;
   user-select: none;
+  box-sizing: border-box;
 }
 
 .th-header-inner {
@@ -213,6 +216,10 @@ body.is-resizing-col * {
   color: var(--color-text-primary);
   vertical-align: middle;
   position: relative;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ui-data-table tbody tr {
