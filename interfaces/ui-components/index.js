@@ -125,6 +125,7 @@
   };
 
   let sortConfig = null; // { col: string, dir: 'asc'|'desc' }
+  let currentTab = 'active'; // 'active' | 'archived'
 
   // Details Modal Mock Data (Matching User Uploaded Image Layout)
   const DETAILS_MODAL_DATA = {
@@ -458,6 +459,18 @@
     });
   };
 
+  // Switch between Active and Archived Records
+  const switchTab = (tab) => {
+    currentTab = tab;
+    const activeBtn = document.getElementById('tab-btn-active');
+    const archivedBtn = document.getElementById('tab-btn-archived');
+    if (activeBtn && archivedBtn) {
+      activeBtn.classList.toggle('active', tab === 'active');
+      archivedBtn.classList.toggle('active', tab === 'archived');
+    }
+    renderTableRows();
+  };
+
   // Render Table Rows with Multi-cell Filtering & Character Highlighting
   const renderTableRows = () => {
     const tbody = document.getElementById('expense-table-body');
@@ -465,7 +478,8 @@
     const resetFiltersBtn = document.getElementById('btn-reset-filters');
     if (!tbody) return;
 
-    let list = expenses.filter(e => !e.archived);
+    // Filter by Active vs Archived Tab
+    let list = expenses.filter(e => currentTab === 'active' ? !e.archived : e.archived);
 
     // 1. Multi-Cell Compound Filters (AND logic across Spent By, Category, File)
     if (activeCellFilters.spentBy) {
@@ -567,12 +581,40 @@
       };
     }
 
+    // Update Counts for Individual Windows (Active vs Archived)
+    const activeCount = expenses.filter(e => !e.archived).length;
+    const archivedCount = expenses.filter(e => e.archived).length;
+
+    const activeBadge = document.getElementById('badge-active-count');
+    if (activeBadge) activeBadge.textContent = activeCount;
+    const archivedBadge = document.getElementById('badge-archived-count');
+    if (archivedBadge) archivedBadge.textContent = archivedCount;
+
     if (badge) {
-      const totalCount = expenses.filter(e => !e.archived).length;
-      badge.textContent = `Showing ${list.length} of ${totalCount} records`;
+      const totalCount = currentTab === 'active' ? activeCount : archivedCount;
+      const tabName = currentTab === 'active' ? 'active' : 'archived';
+      badge.textContent = `Showing ${list.length} of ${totalCount} ${tabName} records`;
     }
 
     if (list.length === 0) {
+      if (currentTab === 'archived' && !hasAnyFilter) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" style="text-align:center;padding:48px 20px;">
+              <div style="font-size:26px;margin-bottom:8px;">📦</div>
+              <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No archived records</div>
+              <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Records archived from the Active tab will appear here. You can unarchive them anytime.</div>
+              <button class="btn btn-secondary btn-sm" id="btn-switch-to-active">Go to Active Records</button>
+            </td>
+          </tr>
+        `;
+        const switchBtn = document.getElementById('btn-switch-to-active');
+        if (switchBtn) {
+          switchBtn.onclick = () => switchTab('active');
+        }
+        return;
+      }
+
       tbody.innerHTML = `
         <tr>
           <td colspan="7" style="text-align:center;padding:48px 20px;">
@@ -653,17 +695,24 @@
             </span>
           </td>
 
-          <!-- Edit / Archive Actions -->
+          <!-- Edit / Archive / Unarchive Actions -->
           <td>
             <div class="ui-table-actions">
               <button class="btn-action-pill edit-btn" data-action="edit" data-id="${item.id}" title="Edit expense record">
                 ${QrewUI.getIcon('edit')}
                 <span>Edit</span>
               </button>
-              <button class="btn-action-pill archive-btn" data-action="archive" data-id="${item.id}" title="Archive expense record">
-                ${QrewUI.getIcon('trash')}
-                <span>Archive</span>
-              </button>
+              ${item.archived ? `
+                <button class="btn-action-pill unarchive-btn" data-action="unarchive" data-id="${item.id}" title="Restore to Active records">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
+                  <span>Unarchive</span>
+                </button>
+              ` : `
+                <button class="btn-action-pill archive-btn" data-action="archive" data-id="${item.id}" title="Archive expense record">
+                  ${QrewUI.getIcon('trash')}
+                  <span>Archive</span>
+                </button>
+              `}
             </div>
           </td>
         </tr>
@@ -699,7 +748,7 @@
       });
     });
 
-    // Attach Edit & Archive Handlers
+    // Attach Edit & Archive / Unarchive Handlers
     tbody.querySelectorAll('button[data-action="edit"]').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -713,6 +762,14 @@
         e.stopPropagation();
         const id = btn.getAttribute('data-id');
         archiveRecord(id);
+      };
+    });
+
+    tbody.querySelectorAll('button[data-action="unarchive"]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const id = btn.getAttribute('data-id');
+        unarchiveRecord(id);
       };
     });
   };
@@ -898,16 +955,26 @@
     if (!item) return;
 
     QrewUI.confirmDialog({
-      title: 'Archive Expense Record?',
-      message: `Are you sure you want to archive the ${item.category} expense of ${item.amount} by ${item.spentBy}?`,
+      title: 'Archive Record?',
+      message: `Are you sure you want to archive record ${item.recordId} (${item.spentBy} - ${item.amount})?`,
       confirmText: 'Archive Record',
       danger: true,
       onConfirm: () => {
         item.archived = true;
         renderTableRows();
-        QrewUI.showToast(`Archived record ${item.file} (${item.amount})`, 'info');
+        QrewUI.showToast(`Record ${item.recordId} moved to Archived`, 'info');
       }
     });
+  };
+
+  // Unarchive Record Handler (Restores record to Active Records)
+  const unarchiveRecord = (id) => {
+    const item = expenses.find(e => e.id === id);
+    if (!item) return;
+
+    item.archived = false;
+    renderTableRows();
+    QrewUI.showToast(`Record ${item.recordId} restored to Active Records`, 'success');
   };
 
   // Register Interface
@@ -949,12 +1016,24 @@
       if (view === 'table' || !view) {
         Qrew.dom.mainContent.innerHTML = `
           <div class="ui-table-container">
-            <!-- Header -->
+            <!-- Header with Title & Segmented Control matching user uploaded image -->
             <div class="ui-table-header">
               <div class="page-title-group">
                 <h1 class="ui-table-title">
                   <span>Table</span>
                 </h1>
+              </div>
+
+              <!-- Segmented Control (Active Records / Archived Tabs - Matching Image) -->
+              <div class="ui-segmented-control" role="tablist">
+                <button class="segmented-control-btn ${currentTab === 'active' ? 'active' : ''}" data-tab="active" id="tab-btn-active" title="View Active Records">
+                  <span>Active Records</span>
+                  <span class="segmented-badge" id="badge-active-count">${expenses.filter(e => !e.archived).length}</span>
+                </button>
+                <button class="segmented-control-btn ${currentTab === 'archived' ? 'active' : ''}" data-tab="archived" id="tab-btn-archived" title="View Archived Records">
+                  <span>Archived</span>
+                  <span class="segmented-badge" id="badge-archived-count">${expenses.filter(e => e.archived).length}</span>
+                </button>
               </div>
             </div>
 
@@ -1113,6 +1192,12 @@
             renderTableRows();
           };
         }
+
+        // Tab Switching Events
+        const activeTabBtn = document.getElementById('tab-btn-active');
+        const archivedTabBtn = document.getElementById('tab-btn-archived');
+        if (activeTabBtn) activeTabBtn.onclick = () => switchTab('active');
+        if (archivedTabBtn) archivedTabBtn.onclick = () => switchTab('archived');
 
         renderTableRows();
         setupExcelColumnResizing();
