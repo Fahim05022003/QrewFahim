@@ -302,7 +302,14 @@ body.is-resizing-col * {
   text-decoration-color: var(--color-accent);
 }
 
-/* Small In-Header Search Button */
+/* Small In-Header Search Button & Inline Input */
+.th-search-container {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+}
+
 .th-search-btn {
   background: transparent;
   border: 1px solid transparent;
@@ -326,6 +333,78 @@ body.is-resizing-col * {
   background-color: var(--color-surface);
   border-color: var(--color-border);
   color: var(--color-accent);
+}
+
+.th-search-container.is-open .th-search-btn {
+  color: var(--color-accent);
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  opacity: 1;
+}
+
+.th-search-btn.has-filter {
+  color: var(--color-accent) !important;
+  border-color: var(--color-accent) !important;
+  background-color: var(--panel-accent-light, #F5EAE4) !important;
+  opacity: 1 !important;
+}
+
+.th-search-input-wrap {
+  display: none;
+  align-items: center;
+  position: relative;
+  margin-left: 4px;
+  animation: fadeIn 0.15s ease-out;
+}
+
+.th-search-container.is-open .th-search-input-wrap {
+  display: inline-flex;
+}
+
+.th-search-input {
+  width: 95px;
+  height: 24px;
+  padding: 2px 20px 2px 7px;
+  font-size: 11.5px;
+  font-family: inherit;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  outline: none;
+  transition: all var(--transition-fast);
+}
+
+.th-search-input:focus {
+  border-color: var(--color-accent);
+  background: var(--color-surface-white);
+  box-shadow: 0 0 0 2px var(--color-accent-subtle, rgba(158, 83, 52, 0.15));
+  width: 115px;
+}
+
+.th-search-clear-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  width: 14px;
+  height: 14px;
+}
+
+.th-search-clear-btn:hover {
+  color: var(--color-danger);
+  background: var(--color-surface-hover, rgba(0, 0, 0, 0.06));
 }
 
 /* In-Cell Search & Sort Dropdown Popover */
