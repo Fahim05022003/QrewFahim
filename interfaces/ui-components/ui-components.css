@@ -749,7 +749,7 @@ body.is-resizing-col * {
   text-decoration: none;
 }
 
-/* Header Tools Group (Search, Empty filter, Sort) - Hidden by default, visible on th hover or when active */
+/* Header Tools Group (Search, Empty filter, Sort) - Hidden by default, visible only on th hover or active search */
 .th-tools-group {
   display: inline-flex;
   align-items: center;
@@ -761,8 +761,8 @@ body.is-resizing-col * {
 }
 
 .resizable-th:hover .th-tools-group,
-.th-tools-group.has-active-tool,
-.th-tools-group:focus-within {
+.th-tools-group:focus-within,
+.th-tools-group.has-open-search {
   opacity: 1 !important;
   visibility: visible !important;
 }

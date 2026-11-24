@@ -475,10 +475,9 @@
     const isSearchActive = Boolean(columnFilters[colKey]);
     const isEmptyActive = Boolean(emptyFilters[colKey]);
     const isSortActive = Boolean(sortConfig && sortConfig.col === colKey);
-    const hasAnyToolActive = isSearchActive || isEmptyActive || isSortActive;
 
     return `
-      <div class="th-tools-group ${hasAnyToolActive ? 'has-active-tool' : ''}">
+      <div class="th-tools-group ${isSearchActive ? 'has-open-search' : ''}">
         <!-- Search Tool -->
         <div class="th-search-container ${isSearchActive ? 'has-active-filter is-open' : ''}" data-col="${colKey}">
           <button class="th-tool-btn th-search-btn ${isSearchActive ? 'has-filter' : ''}" data-col="${colKey}" title="Search ${colName}">
@@ -684,11 +683,6 @@
           </svg>
         `;
       }
-      const group = btn.closest('.th-tools-group');
-      if (group) {
-        const hasActive = isSorted || (emptyFilters && emptyFilters[col]) || (columnFilters && columnFilters[col]);
-        group.classList.toggle('has-active-tool', Boolean(hasActive));
-      }
     });
   };
 
@@ -733,7 +727,7 @@
         }
         const group = container.closest('.th-tools-group');
         if (group) {
-          group.classList.toggle('has-active-tool', Boolean(columnFilters[col] || emptyFilters[col] || (sortConfig && sortConfig.col === col)));
+          group.classList.toggle('has-open-search', Boolean(e.target.value.trim()));
         }
         renderTableRows();
       };
@@ -749,6 +743,10 @@
             btn.classList.remove('has-filter');
             container.classList.remove('has-active-filter');
             container.classList.remove('is-open');
+            const group = container.closest('.th-tools-group');
+            if (group) {
+              group.classList.remove('has-open-search');
+            }
             renderTableRows();
           }
         }
@@ -765,7 +763,7 @@
           container.classList.remove('is-open');
           const group = container.closest('.th-tools-group');
           if (group) {
-            group.classList.toggle('has-active-tool', Boolean(emptyFilters[col] || (sortConfig && sortConfig.col === col)));
+            group.classList.remove('has-open-search');
           }
           renderTableRows();
         };
@@ -781,10 +779,6 @@
         emptyFilters[col] = !emptyFilters[col];
         btn.classList.toggle('is-active', emptyFilters[col]);
         btn.classList.toggle('has-filter', emptyFilters[col]);
-        const group = btn.closest('.th-tools-group');
-        if (group) {
-          group.classList.toggle('has-active-tool', Boolean(emptyFilters[col] || columnFilters[col] || (sortConfig && sortConfig.col === col)));
-        }
         renderTableRows();
         QrewUI.showToast(
           emptyFilters[col]
@@ -1107,7 +1101,7 @@
         });
         document.querySelectorAll('.th-search-btn').forEach(b => b.classList.remove('has-filter'));
         document.querySelectorAll('.th-empty-btn').forEach(b => b.classList.remove('is-active', 'has-filter'));
-        document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-active-tool'));
+        document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-open-search'));
         renderTableRows();
       };
     }
@@ -1170,7 +1164,7 @@
           });
           document.querySelectorAll('.th-search-btn').forEach(b => b.classList.remove('has-filter'));
           document.querySelectorAll('.th-empty-btn').forEach(b => b.classList.remove('is-active', 'has-filter'));
-          document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-active-tool'));
+          document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-open-search'));
           renderTableRows();
         };
       }
@@ -1300,7 +1294,7 @@
 
         const group = container ? container.closest('.th-tools-group') : null;
         if (group) {
-          group.classList.toggle('has-active-tool', Boolean(columnFilters[col] || emptyFilters[col] || (sortConfig && sortConfig.col === col)));
+          group.classList.toggle('has-open-search', Boolean(columnFilters[col]));
         }
 
         renderTableRows();
