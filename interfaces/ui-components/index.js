@@ -127,6 +127,39 @@
   let sortConfig = null; // { col: string, dir: 'asc'|'desc' }
   let currentTab = 'active'; // 'active' | 'archived'
 
+  // Column definitions for the Table View
+  const TABLE_COLUMNS = [
+    { id: 'recordId', label: 'Record ID' },
+    { id: 'spentBy', label: 'Spent By' },
+    { id: 'category', label: 'Category' },
+    { id: 'amount', label: 'Amount' },
+    { id: 'date', label: 'Date' },
+    { id: 'file', label: 'File / Project' },
+    { id: 'actions', label: 'Action' }
+  ];
+
+  // Column Visibility State (true = visible with checkmark, false = hidden)
+  let columnVisibility = {
+    recordId: true,
+    spentBy: true,
+    category: true,
+    amount: true,
+    date: true,
+    file: true,
+    actions: true
+  };
+
+  // Saved column widths for independent resizing and restoring on column show
+  const savedColumnWidths = {
+    recordId: 140,
+    spentBy: 220,
+    category: 170,
+    amount: 135,
+    date: 150,
+    file: 190,
+    actions: 170
+  };
+
   // Details Modal Mock Data (Matching User Uploaded Image Layout)
   const DETAILS_MODAL_DATA = {
     // Spent By Person details
@@ -459,6 +492,108 @@
     });
   };
 
+  // Apply Column Visibility (hides unchecked columns and recalculates table width)
+  const applyColumnVisibility = () => {
+    let styleEl = document.getElementById('table-col-visibility-style');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'table-col-visibility-style';
+      document.head.appendChild(styleEl);
+    }
+
+    const hiddenCols = Object.keys(columnVisibility).filter(col => !columnVisibility[col]);
+    if (hiddenCols.length === 0) {
+      styleEl.textContent = '';
+    } else {
+      styleEl.textContent = hiddenCols.map(col => `
+        #expense-data-table th[data-col="${col}"],
+        #expense-data-table td[data-col="${col}"] {
+          display: none !important;
+        }
+      `).join('\n');
+    }
+
+    // Re-adjust total table width to sum of visible columns
+    const table = document.getElementById('expense-data-table');
+    if (table) {
+      const headers = Array.from(table.querySelectorAll('thead th.resizable-th'));
+      let totalWidth = 0;
+      headers.forEach(h => {
+        const col = h.getAttribute('data-col');
+        if (columnVisibility[col] !== false) {
+          const w = savedColumnWidths[col] || Math.round(h.getBoundingClientRect().width) || 150;
+          totalWidth += w;
+        }
+      });
+      if (totalWidth > 0) {
+        table.style.width = `${totalWidth}px`;
+      }
+    }
+  };
+
+  // Render View Column Dropdown Items
+  const renderViewMenu = () => {
+    const menu = document.getElementById('ui-view-menu');
+    if (!menu) return;
+
+    menu.innerHTML = TABLE_COLUMNS.map(col => {
+      const isVisible = columnVisibility[col.id] !== false;
+      return `
+        <div class="view-menu-item ${isVisible ? '' : 'is-hidden'}" data-col="${col.id}">
+          <span class="view-item-name">${QrewUI.escapeHtml(col.label)}</span>
+          <span class="view-item-check">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </span>
+        </div>
+      `;
+    }).join('');
+
+    menu.querySelectorAll('.view-menu-item').forEach(item => {
+      item.onclick = (e) => {
+        e.stopPropagation();
+        const colId = item.getAttribute('data-col');
+        const visibleCount = Object.values(columnVisibility).filter(Boolean).length;
+        if (columnVisibility[colId] && visibleCount <= 1) {
+          QrewUI.showToast('At least one column must be visible', 'warning');
+          return;
+        }
+        columnVisibility[colId] = !columnVisibility[colId];
+        item.classList.toggle('is-hidden', !columnVisibility[colId]);
+        applyColumnVisibility();
+      };
+    });
+  };
+
+  // Setup View Dropdown Events
+  const setupViewDropdown = () => {
+    const btn = document.getElementById('btn-view-toggle');
+    const menu = document.getElementById('ui-view-menu');
+    if (!btn || !menu) return;
+
+    renderViewMenu();
+
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const isOpen = menu.classList.contains('is-open');
+      if (isOpen) {
+        menu.classList.remove('is-open');
+        btn.classList.remove('is-active');
+      } else {
+        menu.classList.add('is-open');
+        btn.classList.add('is-active');
+      }
+    };
+
+    document.addEventListener('click', (e) => {
+      if (!menu.contains(e.target) && !btn.contains(e.target)) {
+        menu.classList.remove('is-open');
+        btn.classList.remove('is-active');
+      }
+    });
+  };
+
   // Switch between Active and Archived Records
   const switchTab = (tab) => {
     currentTab = tab;
@@ -660,7 +795,7 @@
       return `
         <tr data-id="${item.id}">
           <!-- Record ID -->
-          <td class="record-id-cell">
+          <td class="record-id-cell" data-col="recordId">
             <span class="record-id-badge">${recordIdHighlight}</span>
           </td>
 
@@ -679,12 +814,12 @@
           </td>
 
           <!-- Amount -->
-          <td style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);">
+          <td data-col="amount" style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);">
             ${amountHighlight}
           </td>
 
           <!-- Date -->
-          <td style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;">
+          <td data-col="date" style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;">
             ${dateHighlight}
           </td>
 
@@ -696,7 +831,7 @@
           </td>
 
           <!-- Edit / Archive / Unarchive Actions -->
-          <td>
+          <td data-col="actions">
             <div class="ui-table-actions">
               <button class="btn-action-pill edit-btn" data-action="edit" data-id="${item.id}" title="Edit expense record">
                 ${QrewUI.getIcon('edit')}
@@ -796,7 +931,9 @@
     const lockAllColumnWidths = () => {
       let totalWidth = 0;
       headers.forEach(h => {
-        const w = Math.round(h.getBoundingClientRect().width);
+        const col = h.getAttribute('data-col');
+        if (columnVisibility[col] === false) return;
+        const w = savedColumnWidths[col] || Math.round(h.getBoundingClientRect().width) || defaultWidths[col] || 150;
         h.style.width = `${w}px`;
         h.style.minWidth = `${w}px`;
         h.style.maxWidth = `${w}px`;
@@ -840,6 +977,7 @@
           const delta = newWidth - startWidth;
 
           // Update ONLY this column's width constraints
+          savedColumnWidths[col] = newWidth;
           th.style.width = `${newWidth}px`;
           th.style.minWidth = `${newWidth}px`;
           th.style.maxWidth = `${newWidth}px`;
@@ -870,6 +1008,7 @@
         const curW = Math.round(th.getBoundingClientRect().width);
         const delta = defW - curW;
 
+        savedColumnWidths[col] = defW;
         th.style.width = `${defW}px`;
         th.style.minWidth = `${defW}px`;
         th.style.maxWidth = `${defW}px`;
@@ -1037,26 +1176,49 @@
               </div>
             </div>
 
-            <!-- Toolbar: Search Input & Stats Badge -->
+            <!-- Toolbar: Search Input, Stats Badge, and View Columns Button (Right Corner) -->
             <div class="ui-table-toolbar">
-              <div class="ui-search-wrap">
-                <span class="ui-search-icon">${QrewUI.getIcon('search')}</span>
-                <input
-                  type="text"
-                  id="expense-table-search"
-                  class="ui-search-input"
-                  placeholder="Search records across all fields..."
-                  value="${QrewUI.escapeHtml(searchQuery)}"
-                  autocomplete="off"
-                >
-              </div>
-              <div style="display:flex;align-items:center;gap:10px;">
+              <div class="ui-toolbar-left">
+                <div class="ui-search-wrap">
+                  <span class="ui-search-icon">${QrewUI.getIcon('search')}</span>
+                  <input
+                    type="text"
+                    id="expense-table-search"
+                    class="ui-search-input"
+                    placeholder="Search records across all fields..."
+                    value="${QrewUI.escapeHtml(searchQuery)}"
+                    autocomplete="off"
+                  >
+                </div>
                 <div class="ui-table-meta-badge" id="ui-table-badge">
                   Showing ${expenses.filter(e => !e.archived).length} records
                 </div>
                 <button class="btn btn-secondary btn-sm" id="btn-reset-filters" style="display:none;padding:3px 10px;font-size:12px;">
                   Reset Filters ✕
                 </button>
+              </div>
+
+              <!-- Top Right Corner: View Button -->
+              <div class="ui-toolbar-right">
+                <div class="ui-view-dropdown-wrap">
+                  <button class="btn-view-toggle" id="btn-view-toggle" aria-expanded="false" title="Customize Columns">
+                    <svg class="view-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="21" y1="4" x2="14" y2="4"/>
+                      <line x1="10" y1="4" x2="3" y2="4"/>
+                      <line x1="21" y1="12" x2="12" y2="12"/>
+                      <line x1="8" y1="12" x2="3" y2="12"/>
+                      <line x1="21" y1="20" x2="16" y2="20"/>
+                      <line x1="12" y1="20" x2="3" y2="20"/>
+                      <line x1="14" y1="1" x2="14" y2="7"/>
+                      <line x1="8" y1="9" x2="8" y2="15"/>
+                      <line x1="16" y1="17" x2="16" y2="23"/>
+                    </svg>
+                    <span>View</span>
+                  </button>
+                  <div class="ui-view-menu" id="ui-view-menu">
+                    <!-- Column checklist rendered dynamically -->
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1202,6 +1364,8 @@
         renderTableRows();
         setupExcelColumnResizing();
         setupHeaderSearch();
+        setupViewDropdown();
+        applyColumnVisibility();
       } else {
         Qrew.renderBlankTitledPage(view);
       }
