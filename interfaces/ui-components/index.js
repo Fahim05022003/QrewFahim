@@ -520,6 +520,8 @@
       menu.id = 'ui-sort-menu';
       menu.className = 'ui-sort-menu';
       document.body.appendChild(menu);
+    } else if (menu.parentElement !== document.body) {
+      document.body.appendChild(menu);
     }
 
     if (menu.classList.contains('is-open') && sortMenuAnchor === anchorEl) {
@@ -533,9 +535,19 @@
     if (focusCol) {
       const colOpts = options.filter(o => o.col === focusCol);
       const otherOpts = options.filter(o => o.col !== focusCol);
-      options = [...colOpts, { isDivider: true }, ...otherOpts];
+      options = [
+        ...colOpts,
+        { isDivider: true },
+        { id: 'clear', col: null, dir: null, label: 'Clear Sorting (Default)' },
+        { isDivider: true },
+        ...otherOpts
+      ];
     } else {
-      options = [...options, { isDivider: true }, { id: 'clear', col: null, dir: null, label: 'Clear Sorting (Default)' }];
+      options = [
+        ...options,
+        { isDivider: true },
+        { id: 'clear', col: null, dir: null, label: 'Clear Sorting (Default)' }
+      ];
     }
 
     menu.innerHTML = options.map(opt => {
@@ -575,35 +587,42 @@
       };
     });
 
-    // Positioning
-    const rect = anchorEl.getBoundingClientRect();
-    const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-    const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
-
-    menu.style.position = 'absolute';
-    menu.style.top = `${rect.bottom + scrollTop + 6}px`;
-
-    const menuWidth = 220;
-    if (rect.left + menuWidth > window.innerWidth - 16) {
-      menu.style.left = 'auto';
-      menu.style.right = `${window.innerWidth - rect.right - scrollLeft}px`;
-    } else {
-      menu.style.left = `${rect.left + scrollLeft}px`;
-      menu.style.right = 'auto';
-    }
-
+    // Precise Viewport-relative (Fixed) Positioning
     menu.classList.add('is-open');
     anchorEl.classList.add('is-active');
+
+    const rect = anchorEl.getBoundingClientRect();
+    const menuWidth = 224;
+    const spaceBelow = window.innerHeight - rect.bottom;
+
+    menu.style.position = 'fixed';
+    menu.style.zIndex = '999999';
+
+    if (spaceBelow < 240 && rect.top > spaceBelow) {
+      menu.style.top = 'auto';
+      menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
+    } else {
+      menu.style.top = `${rect.bottom + 6}px`;
+      menu.style.bottom = 'auto';
+    }
+
+    if (rect.left + menuWidth > window.innerWidth - 12) {
+      menu.style.left = 'auto';
+      menu.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+    } else {
+      menu.style.left = `${Math.max(12, rect.left)}px`;
+      menu.style.right = 'auto';
+    }
   };
 
   const closeSortMenu = () => {
     const menu = document.getElementById('ui-sort-menu');
     if (menu) {
       menu.classList.remove('is-open');
-      if (sortMenuAnchor) {
-        sortMenuAnchor.classList.remove('is-active');
-        sortMenuAnchor = null;
-      }
+    }
+    if (sortMenuAnchor) {
+      sortMenuAnchor.classList.remove('is-active');
+      sortMenuAnchor = null;
     }
   };
 
@@ -616,6 +635,20 @@
     }
   });
 
+  window.addEventListener('scroll', () => {
+    const menu = document.getElementById('ui-sort-menu');
+    if (menu && menu.classList.contains('is-open')) {
+      closeSortMenu();
+    }
+  }, { passive: true });
+
+  window.addEventListener('resize', () => {
+    const menu = document.getElementById('ui-sort-menu');
+    if (menu && menu.classList.contains('is-open')) {
+      closeSortMenu();
+    }
+  });
+
   const updateSortUi = () => {
     const labelEl = document.getElementById('current-sort-label');
     if (labelEl) {
@@ -624,9 +657,33 @@
 
     document.querySelectorAll('.th-sort-btn').forEach(btn => {
       const col = btn.getAttribute('data-col');
-      const isSorted = sortConfig && sortConfig.col === col;
+      const isSorted = Boolean(sortConfig && sortConfig.col === col);
       btn.classList.toggle('is-active', isSorted);
       btn.classList.toggle('has-filter', isSorted);
+      if (isSorted) {
+        btn.setAttribute('title', `Sorted by ${col} (${sortConfig.dir.toUpperCase()})`);
+        btn.innerHTML = sortConfig.dir === 'asc' ? `
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6-6 6 6"/>
+            <path d="M12 3v18"/>
+          </svg>
+        ` : `
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 15 6 6 6-6"/>
+            <path d="M12 3v18"/>
+          </svg>
+        `;
+      } else {
+        btn.setAttribute('title', `Sort by ${col}`);
+        btn.innerHTML = `
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m3 16 4 4 4-4"/>
+            <path d="M7 20V4"/>
+            <path d="m21 8-4-4-4 4"/>
+            <path d="M17 4v16"/>
+          </svg>
+        `;
+      }
       const group = btn.closest('.th-tools-group');
       if (group) {
         const hasActive = isSorted || (emptyFilters && emptyFilters[col]) || (columnFilters && columnFilters[col]);
@@ -738,7 +795,7 @@
       };
     });
 
-    // 3. Header Sort Buttons
+    // 3. Header Sort Buttons & Title Click
     table.querySelectorAll('.th-sort-btn').forEach(btn => {
       btn.onclick = (e) => {
         e.stopPropagation();
@@ -746,6 +803,21 @@
         if (!col) return;
         openSortMenu(btn, col);
       };
+    });
+
+    table.querySelectorAll('.resizable-th').forEach(th => {
+      const col = th.getAttribute('data-col');
+      if (!col || col === 'actions') return;
+      const title = th.querySelector('.th-title-text');
+      if (title) {
+        title.style.cursor = 'pointer';
+        title.setAttribute('title', `Click to sort by ${title.textContent.trim()}`);
+        title.onclick = (e) => {
+          e.stopPropagation();
+          const btn = th.querySelector('.th-sort-btn');
+          openSortMenu(btn || title, col);
+        };
+      }
     });
 
     // Close empty search inputs when clicking outside
@@ -969,23 +1041,36 @@
         let valA = a[sortConfig.col];
         let valB = b[sortConfig.col];
 
-        if (sortConfig.col === 'amount') {
-          valA = a.numericAmount != null ? a.numericAmount : parseFloat(String(valA).replace(/[^0-9.]/g, '')) || 0;
-          valB = b.numericAmount != null ? b.numericAmount : parseFloat(String(valB).replace(/[^0-9.]/g, '')) || 0;
-          return sortConfig.dir === 'asc' ? valA - valB : valB - valA;
-        }
+        const emptyA = isEmptyValue(valA);
+        const emptyB = isEmptyValue(valB);
 
-        if (sortConfig.col === 'date') {
+        // Blank/missing values ('-', '', etc.) always sort to bottom
+        if (emptyA && !emptyB) return 1;
+        if (!emptyA && emptyB) return -1;
+        if (emptyA && emptyB) return 0;
+
+        let diff = 0;
+        if (sortConfig.col === 'amount') {
+          const numA = a.numericAmount != null ? a.numericAmount : parseFloat(String(valA).replace(/[^0-9.]/g, '')) || 0;
+          const numB = b.numericAmount != null ? b.numericAmount : parseFloat(String(valB).replace(/[^0-9.]/g, '')) || 0;
+          diff = sortConfig.dir === 'asc' ? numA - numB : numB - numA;
+        } else if (sortConfig.col === 'date') {
           const timeA = new Date(valA).getTime() || 0;
           const timeB = new Date(valB).getTime() || 0;
-          return sortConfig.dir === 'asc' ? timeA - timeB : timeB - timeA;
+          diff = sortConfig.dir === 'asc' ? timeA - timeB : timeB - timeA;
+        } else {
+          const strA = String(valA || '').trim().toLowerCase();
+          const strB = String(valB || '').trim().toLowerCase();
+          diff = sortConfig.dir === 'asc'
+            ? strA.localeCompare(strB, undefined, { numeric: true, sensitivity: 'base' })
+            : strB.localeCompare(strA, undefined, { numeric: true, sensitivity: 'base' });
         }
 
-        const strA = (valA || '').toString().toLowerCase();
-        const strB = (valB || '').toString().toLowerCase();
-        return sortConfig.dir === 'asc'
-          ? strA.localeCompare(strB)
-          : strB.localeCompare(strA);
+        // Deterministic tie-breaker
+        if (diff !== 0) return diff;
+        const idA = String(a.recordId || a.id);
+        const idB = String(b.recordId || b.id);
+        return sortConfig.dir === 'asc' ? idA.localeCompare(idB) : idB.localeCompare(idA);
       });
     }
 
@@ -1547,7 +1632,6 @@
                       <polyline points="6 9 12 15 18 9"/>
                     </svg>
                   </button>
-                  <div class="ui-sort-menu" id="ui-sort-menu"></div>
                 </div>
 
                 <div class="ui-view-dropdown-wrap">
