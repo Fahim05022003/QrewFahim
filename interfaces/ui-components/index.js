@@ -103,14 +103,42 @@
       file: 'file1',
       description: 'license renewal',
       archived: false
+    },
+    {
+      id: 'exp_09',
+      recordId: 'REC-009',
+      spentBy: 'Sakib',
+      category: '-',
+      amount: '$95.00',
+      numericAmount: 95.00,
+      date: 'Nov 15, 2026',
+      file: '-',
+      description: 'pending invoice',
+      archived: false
+    },
+    {
+      id: 'exp_10',
+      recordId: 'REC-010',
+      spentBy: '-',
+      category: 'Office',
+      amount: '$60.00',
+      numericAmount: 60.00,
+      date: 'Nov 14, 2026',
+      file: 'file1',
+      description: 'miscellaneous',
+      archived: false
     }
   ];
 
   let searchQuery = '';
   // Multi-cell Compound Filter State (filters records matching ALL active cell values)
+  // Multi-cell Compound Filter State
   let activeCellFilters = {
+    recordId: null,
     spentBy: null,
     category: null,
+    amount: null,
+    date: null,
     file: null
   };
 
@@ -124,7 +152,39 @@
     file: ''
   };
 
-  let sortConfig = null; // { col: string, dir: 'asc'|'desc' }
+  // Empty Data Filters (true = filter to show ONLY empty/blank/- records in this column)
+  let emptyFilters = {
+    recordId: false,
+    spentBy: false,
+    category: false,
+    amount: false,
+    date: false,
+    file: false
+  };
+
+  const isEmptyValue = (val) => {
+    if (val === null || val === undefined) return true;
+    const str = String(val).trim();
+    return str === '' || str === '-' || str === '—' || str === 'N/A' || str === 'None';
+  };
+
+  // Comprehensive Sort Options matching user's uploaded reference image
+  const SORT_OPTIONS = [
+    { id: 'date-desc', col: 'date', dir: 'desc', label: 'Date (Newest)' },
+    { id: 'date-asc', col: 'date', dir: 'asc', label: 'Date (Oldest)' },
+    { id: 'spentBy-asc', col: 'spentBy', dir: 'asc', label: 'Spent By (A-Z)' },
+    { id: 'spentBy-desc', col: 'spentBy', dir: 'desc', label: 'Spent By (Z-A)' },
+    { id: 'category-asc', col: 'category', dir: 'asc', label: 'Category (A-Z)' },
+    { id: 'category-desc', col: 'category', dir: 'desc', label: 'Category (Z-A)' },
+    { id: 'amount-asc', col: 'amount', dir: 'asc', label: 'Amount (Lowest)' },
+    { id: 'amount-desc', col: 'amount', dir: 'desc', label: 'Amount (Highest)' },
+    { id: 'file-asc', col: 'file', dir: 'asc', label: 'File / Project (A-Z)' },
+    { id: 'file-desc', col: 'file', dir: 'desc', label: 'File / Project (Z-A)' },
+    { id: 'recordId-asc', col: 'recordId', dir: 'asc', label: 'Record ID (Asc)' },
+    { id: 'recordId-desc', col: 'recordId', dir: 'desc', label: 'Record ID (Desc)' }
+  ];
+
+  let sortConfig = { id: 'date-desc', col: 'date', dir: 'desc', label: 'Date (Newest)' };
   let currentTab = 'active'; // 'active' | 'archived'
 
   // Column definitions for the Table View
@@ -410,11 +470,177 @@
     }).join('');
   };
 
-  // Header Inline Search Setup (All columns, hover-visible)
-  const setupHeaderSearch = () => {
+  // Generate HTML for each column header's tools (Search, Empty filter, Sort)
+  const renderThTools = (colKey, colName) => {
+    const isSearchActive = Boolean(columnFilters[colKey]);
+    const isEmptyActive = Boolean(emptyFilters[colKey]);
+    const isSortActive = Boolean(sortConfig && sortConfig.col === colKey);
+    const hasAnyToolActive = isSearchActive || isEmptyActive || isSortActive;
+
+    return `
+      <div class="th-tools-group ${hasAnyToolActive ? 'has-active-tool' : ''}">
+        <!-- Search Tool -->
+        <div class="th-search-container ${isSearchActive ? 'has-active-filter is-open' : ''}" data-col="${colKey}">
+          <button class="th-tool-btn th-search-btn ${isSearchActive ? 'has-filter' : ''}" data-col="${colKey}" title="Search ${colName}">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          </button>
+          <div class="th-search-input-wrap">
+            <input type="text" class="th-search-input" placeholder="Search..." data-col="${colKey}" value="${QrewUI.escapeHtml(columnFilters[colKey] || '')}" autocomplete="off">
+            <button class="th-search-clear-btn" data-col="${colKey}" title="Clear">✕</button>
+          </div>
+        </div>
+
+        <!-- Empty Filter Tool -->
+        <button class="th-tool-btn th-empty-btn ${isEmptyActive ? 'is-active has-filter' : ''}" data-col="${colKey}" title="Filter empty records in ${colName}">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+          </svg>
+        </button>
+
+        <!-- Sort Tool -->
+        <button class="th-tool-btn th-sort-btn ${isSortActive ? 'is-active has-filter' : ''}" data-col="${colKey}" title="Sort by ${colName}">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m3 16 4 4 4-4"/>
+            <path d="M7 20V4"/>
+            <path d="m21 8-4-4-4 4"/>
+            <path d="M17 4v16"/>
+          </svg>
+        </button>
+      </div>
+    `;
+  };
+
+  // Open Floating Sort Menu matching media_1795501446156_7fca88c7.png
+  let sortMenuAnchor = null;
+  const openSortMenu = (anchorEl, focusCol) => {
+    let menu = document.getElementById('ui-sort-menu');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'ui-sort-menu';
+      menu.className = 'ui-sort-menu';
+      document.body.appendChild(menu);
+    }
+
+    if (menu.classList.contains('is-open') && sortMenuAnchor === anchorEl) {
+      closeSortMenu();
+      return;
+    }
+
+    sortMenuAnchor = anchorEl;
+
+    let options = [...SORT_OPTIONS];
+    if (focusCol) {
+      const colOpts = options.filter(o => o.col === focusCol);
+      const otherOpts = options.filter(o => o.col !== focusCol);
+      options = [...colOpts, { isDivider: true }, ...otherOpts];
+    } else {
+      options = [...options, { isDivider: true }, { id: 'clear', col: null, dir: null, label: 'Clear Sorting (Default)' }];
+    }
+
+    menu.innerHTML = options.map(opt => {
+      if (opt.isDivider) {
+        return `<div class="sort-menu-divider"></div>`;
+      }
+      const isSelected = (sortConfig && sortConfig.id === opt.id) || (!sortConfig && !opt.col);
+      return `
+        <div class="sort-menu-item ${isSelected ? 'is-active' : ''}" data-id="${opt.id || ''}" data-col="${opt.col || ''}" data-dir="${opt.dir || ''}" data-label="${QrewUI.escapeHtml(opt.label)}">
+          <span class="sort-item-label">${QrewUI.escapeHtml(opt.label)}</span>
+          <span class="sort-item-check">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </span>
+        </div>
+      `;
+    }).join('');
+
+    menu.querySelectorAll('.sort-menu-item').forEach(item => {
+      item.onclick = (e) => {
+        e.stopPropagation();
+        const id = item.getAttribute('data-id');
+        const col = item.getAttribute('data-col');
+        const dir = item.getAttribute('data-dir');
+        const label = item.getAttribute('data-label');
+
+        if (!col) {
+          sortConfig = null;
+        } else {
+          sortConfig = { id, col, dir, label };
+        }
+
+        updateSortUi();
+        closeSortMenu();
+        renderTableRows();
+      };
+    });
+
+    // Positioning
+    const rect = anchorEl.getBoundingClientRect();
+    const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
+    const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
+
+    menu.style.position = 'absolute';
+    menu.style.top = `${rect.bottom + scrollTop + 6}px`;
+
+    const menuWidth = 220;
+    if (rect.left + menuWidth > window.innerWidth - 16) {
+      menu.style.left = 'auto';
+      menu.style.right = `${window.innerWidth - rect.right - scrollLeft}px`;
+    } else {
+      menu.style.left = `${rect.left + scrollLeft}px`;
+      menu.style.right = 'auto';
+    }
+
+    menu.classList.add('is-open');
+    anchorEl.classList.add('is-active');
+  };
+
+  const closeSortMenu = () => {
+    const menu = document.getElementById('ui-sort-menu');
+    if (menu) {
+      menu.classList.remove('is-open');
+      if (sortMenuAnchor) {
+        sortMenuAnchor.classList.remove('is-active');
+        sortMenuAnchor = null;
+      }
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    const menu = document.getElementById('ui-sort-menu');
+    if (menu && menu.classList.contains('is-open')) {
+      if (!menu.contains(e.target) && (!sortMenuAnchor || !sortMenuAnchor.contains(e.target))) {
+        closeSortMenu();
+      }
+    }
+  });
+
+  const updateSortUi = () => {
+    const labelEl = document.getElementById('current-sort-label');
+    if (labelEl) {
+      labelEl.textContent = sortConfig ? sortConfig.label : 'Default';
+    }
+
+    document.querySelectorAll('.th-sort-btn').forEach(btn => {
+      const col = btn.getAttribute('data-col');
+      const isSorted = sortConfig && sortConfig.col === col;
+      btn.classList.toggle('is-active', isSorted);
+      btn.classList.toggle('has-filter', isSorted);
+      const group = btn.closest('.th-tools-group');
+      if (group) {
+        const hasActive = isSorted || (emptyFilters && emptyFilters[col]) || (columnFilters && columnFilters[col]);
+        group.classList.toggle('has-active-tool', Boolean(hasActive));
+      }
+    });
+  };
+
+  // Header Actions Setup (Search, Empty filter, Column Sort)
+  const setupHeaderActions = () => {
     const table = document.getElementById('expense-data-table');
     if (!table) return;
 
+    // 1. Search Inputs & Toggles
     table.querySelectorAll('.th-search-container').forEach(container => {
       const col = container.getAttribute('data-col');
       const btn = container.querySelector('.th-search-btn');
@@ -440,12 +666,17 @@
 
       input.oninput = (e) => {
         columnFilters[col] = e.target.value;
+        activeCellFilters[col] = null;
         if (e.target.value.trim()) {
           btn.classList.add('has-filter');
           container.classList.add('has-active-filter');
         } else {
           btn.classList.remove('has-filter');
           container.classList.remove('has-active-filter');
+        }
+        const group = container.closest('.th-tools-group');
+        if (group) {
+          group.classList.toggle('has-active-tool', Boolean(columnFilters[col] || emptyFilters[col] || (sortConfig && sortConfig.col === col)));
         }
         renderTableRows();
       };
@@ -457,6 +688,7 @@
           } else {
             input.value = '';
             columnFilters[col] = '';
+            activeCellFilters[col] = null;
             btn.classList.remove('has-filter');
             container.classList.remove('has-active-filter');
             container.classList.remove('is-open');
@@ -470,12 +702,50 @@
           e.stopPropagation();
           input.value = '';
           columnFilters[col] = '';
+          activeCellFilters[col] = null;
           btn.classList.remove('has-filter');
           container.classList.remove('has-active-filter');
           container.classList.remove('is-open');
+          const group = container.closest('.th-tools-group');
+          if (group) {
+            group.classList.toggle('has-active-tool', Boolean(emptyFilters[col] || (sortConfig && sortConfig.col === col)));
+          }
           renderTableRows();
         };
       }
+    });
+
+    // 2. Empty Filter Buttons
+    table.querySelectorAll('.th-empty-btn').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const col = btn.getAttribute('data-col');
+        if (!col) return;
+        emptyFilters[col] = !emptyFilters[col];
+        btn.classList.toggle('is-active', emptyFilters[col]);
+        btn.classList.toggle('has-filter', emptyFilters[col]);
+        const group = btn.closest('.th-tools-group');
+        if (group) {
+          group.classList.toggle('has-active-tool', Boolean(emptyFilters[col] || columnFilters[col] || (sortConfig && sortConfig.col === col)));
+        }
+        renderTableRows();
+        QrewUI.showToast(
+          emptyFilters[col]
+            ? `Showing only empty/missing records for ${col}`
+            : `Cleared empty filter for ${col}`,
+          'info'
+        );
+      };
+    });
+
+    // 3. Header Sort Buttons
+    table.querySelectorAll('.th-sort-btn').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const col = btn.getAttribute('data-col');
+        if (!col) return;
+        openSortMenu(btn, col);
+      };
     });
 
     // Close empty search inputs when clicking outside
@@ -483,13 +753,23 @@
       table.querySelectorAll('.th-search-container.is-open').forEach(container => {
         if (!container.contains(e.target)) {
           const input = container.querySelector('.th-search-input');
-          const col = container.getAttribute('data-col');
           if (input && !input.value.trim()) {
             container.classList.remove('is-open');
           }
         }
       });
     });
+  };
+
+  // Setup Toolbar Sort By Dropdown
+  const setupSortByDropdown = () => {
+    const btn = document.getElementById('btn-sort-toggle');
+    if (!btn) return;
+
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      openSortMenu(btn, null);
+    };
   };
 
   // Apply Column Visibility (hides unchecked columns and recalculates table width)
@@ -616,12 +896,21 @@
     // Filter by Active vs Archived Tab
     let list = expenses.filter(e => currentTab === 'active' ? !e.archived : e.archived);
 
-    // 1. Multi-Cell Compound Filters (AND logic across Spent By, Category, File)
+    // 1. Multi-Cell Compound Filters (AND logic across all filterable cells)
+    if (activeCellFilters.recordId) {
+      list = list.filter(item => item.recordId === activeCellFilters.recordId);
+    }
     if (activeCellFilters.spentBy) {
       list = list.filter(item => item.spentBy === activeCellFilters.spentBy);
     }
     if (activeCellFilters.category) {
       list = list.filter(item => item.category === activeCellFilters.category);
+    }
+    if (activeCellFilters.amount) {
+      list = list.filter(item => item.amount === activeCellFilters.amount);
+    }
+    if (activeCellFilters.date) {
+      list = list.filter(item => item.date === activeCellFilters.date);
     }
     if (activeCellFilters.file) {
       list = list.filter(item => item.file === activeCellFilters.file);
@@ -653,7 +942,14 @@
       list = list.filter(item => item.file.toLowerCase().includes(q));
     }
 
-    // 3. Global Search Filter
+    // 3. Empty Data Filters (Show ONLY records where this column is empty/blank/-)
+    Object.keys(emptyFilters).forEach(col => {
+      if (emptyFilters[col]) {
+        list = list.filter(item => isEmptyValue(item[col]));
+      }
+    });
+
+    // 4. Global Search Filter
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       list = list.filter(item =>
@@ -667,26 +963,39 @@
       );
     }
 
-    // 4. Sorting
-    if (sortConfig) {
+    // 5. Sorting
+    if (sortConfig && sortConfig.col) {
       list.sort((a, b) => {
-        let valA = a[sortConfig.col] || '';
-        let valB = b[sortConfig.col] || '';
+        let valA = a[sortConfig.col];
+        let valB = b[sortConfig.col];
+
         if (sortConfig.col === 'amount') {
-          valA = a.numericAmount || 0;
-          valB = b.numericAmount || 0;
+          valA = a.numericAmount != null ? a.numericAmount : parseFloat(String(valA).replace(/[^0-9.]/g, '')) || 0;
+          valB = b.numericAmount != null ? b.numericAmount : parseFloat(String(valB).replace(/[^0-9.]/g, '')) || 0;
           return sortConfig.dir === 'asc' ? valA - valB : valB - valA;
         }
+
+        if (sortConfig.col === 'date') {
+          const timeA = new Date(valA).getTime() || 0;
+          const timeB = new Date(valB).getTime() || 0;
+          return sortConfig.dir === 'asc' ? timeA - timeB : timeB - timeA;
+        }
+
+        const strA = (valA || '').toString().toLowerCase();
+        const strB = (valB || '').toString().toLowerCase();
         return sortConfig.dir === 'asc'
-          ? String(valA).localeCompare(String(valB))
-          : String(valB).localeCompare(String(valA));
+          ? strA.localeCompare(strB)
+          : strB.localeCompare(strA);
       });
     }
 
     // Check if any filter is active
     const hasAnyFilter = Boolean(
+      activeCellFilters.recordId ||
       activeCellFilters.spentBy ||
       activeCellFilters.category ||
+      activeCellFilters.amount ||
+      activeCellFilters.date ||
       activeCellFilters.file ||
       columnFilters.recordId ||
       columnFilters.spentBy ||
@@ -694,16 +1003,16 @@
       columnFilters.amount ||
       columnFilters.date ||
       columnFilters.file ||
+      Object.values(emptyFilters).some(Boolean) ||
       searchQuery
     );
 
     if (resetFiltersBtn) {
       resetFiltersBtn.style.display = hasAnyFilter ? 'inline-flex' : 'none';
       resetFiltersBtn.onclick = () => {
-        activeCellFilters.spentBy = null;
-        activeCellFilters.category = null;
-        activeCellFilters.file = null;
+        Object.keys(activeCellFilters).forEach(k => activeCellFilters[k] = null);
         Object.keys(columnFilters).forEach(k => columnFilters[k] = '');
+        Object.keys(emptyFilters).forEach(k => emptyFilters[k] = false);
         searchQuery = '';
         const searchInput = document.getElementById('expense-table-search');
         if (searchInput) searchInput.value = '';
@@ -712,6 +1021,8 @@
           c.classList.remove('is-open', 'has-active-filter');
         });
         document.querySelectorAll('.th-search-btn').forEach(b => b.classList.remove('has-filter'));
+        document.querySelectorAll('.th-empty-btn').forEach(b => b.classList.remove('is-active', 'has-filter'));
+        document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-active-tool'));
         renderTableRows();
       };
     }
@@ -762,10 +1073,9 @@
       const clearEmptyBtn = document.getElementById('btn-clear-search-empty');
       if (clearEmptyBtn) {
         clearEmptyBtn.onclick = () => {
-          activeCellFilters.spentBy = null;
-          activeCellFilters.category = null;
-          activeCellFilters.file = null;
+          Object.keys(activeCellFilters).forEach(k => activeCellFilters[k] = null);
           Object.keys(columnFilters).forEach(k => columnFilters[k] = '');
+          Object.keys(emptyFilters).forEach(k => emptyFilters[k] = false);
           searchQuery = '';
           const searchInput = document.getElementById('expense-table-search');
           if (searchInput) searchInput.value = '';
@@ -774,6 +1084,8 @@
             c.classList.remove('is-open', 'has-active-filter');
           });
           document.querySelectorAll('.th-search-btn').forEach(b => b.classList.remove('has-filter'));
+          document.querySelectorAll('.th-empty-btn').forEach(b => b.classList.remove('is-active', 'has-filter'));
+          document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-active-tool'));
           renderTableRows();
         };
       }
@@ -781,8 +1093,11 @@
     }
 
     tbody.innerHTML = list.map(item => {
+      const isRecordIdActive = activeCellFilters.recordId === item.recordId;
       const isSpentByActive = activeCellFilters.spentBy === item.spentBy;
       const isCategoryActive = activeCellFilters.category === item.category;
+      const isAmountActive = activeCellFilters.amount === item.amount;
+      const isDateActive = activeCellFilters.date === item.date;
       const isFileActive = activeCellFilters.file === item.file;
 
       const recordIdHighlight = highlightMatch(item.recordId || '', [columnFilters.recordId, searchQuery]);
@@ -795,7 +1110,7 @@
       return `
         <tr data-id="${item.id}">
           <!-- Record ID -->
-          <td class="record-id-cell" data-col="recordId">
+          <td class="record-id-cell filterable-cell ${isRecordIdActive ? 'cell-filter-active' : ''}" data-col="recordId" data-val="${QrewUI.escapeHtml(item.recordId || '')}" title="Click to filter by ${QrewUI.escapeHtml(item.recordId || '')}">
             <span class="record-id-badge">${recordIdHighlight}</span>
           </td>
 
@@ -814,12 +1129,12 @@
           </td>
 
           <!-- Amount -->
-          <td data-col="amount" style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);">
+          <td class="filterable-cell ${isAmountActive ? 'cell-filter-active' : ''}" data-col="amount" data-val="${QrewUI.escapeHtml(item.amount)}" style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);" title="Click to filter by ${QrewUI.escapeHtml(item.amount)}">
             ${amountHighlight}
           </td>
 
           <!-- Date -->
-          <td data-col="date" style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;">
+          <td class="filterable-cell ${isDateActive ? 'cell-filter-active' : ''}" data-col="date" data-val="${QrewUI.escapeHtml(item.date)}" style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;" title="Click to filter by ${QrewUI.escapeHtml(item.date)}">
             ${dateHighlight}
           </td>
 
@@ -840,7 +1155,7 @@
               ${item.archived ? `
                 <button class="btn-action-pill unarchive-btn" data-action="unarchive" data-id="${item.id}" title="Restore to Active records">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
-                  <span>Unarchive</span>
+                <span>Unarchive</span>
                 </button>
               ` : `
                 <button class="btn-action-pill archive-btn" data-action="archive" data-id="${item.id}" title="Archive expense record">
@@ -863,22 +1178,46 @@
           e.stopPropagation();
           const key = textTarget.getAttribute('data-key');
           const type = textTarget.getAttribute('data-type');
-          openDetailsModal(key, type);
-          return;
+          if (key && key !== '-') {
+            openDetailsModal(key, type);
+            return;
+          }
         }
 
-        // 2. Cell Area Click (outside the text field but inside the cell) -> Multi-cell filter
+        // 2. Cell Area Click -> Filter by this value and PUT TEXT IN THE COLUMN HEADING SEARCH BAR
         const col = td.getAttribute('data-col');
         const val = td.getAttribute('data-val');
-        if (!col || !val) return;
+        if (!col || !val || val === '-') return;
 
-        if (activeCellFilters[col] === val) {
+        const container = document.querySelector(`.th-search-container[data-col="${col}"]`);
+        const input = container ? container.querySelector('.th-search-input') : null;
+        const btn = container ? container.querySelector('.th-search-btn') : null;
+
+        if (activeCellFilters[col] === val || columnFilters[col] === val) {
           // Toggle off this filter
           activeCellFilters[col] = null;
+          columnFilters[col] = '';
+          if (input) input.value = '';
+          if (container) {
+            container.classList.remove('is-open', 'has-active-filter');
+          }
+          if (btn) btn.classList.remove('has-filter');
         } else {
-          // Toggle on / set this filter
+          // Toggle on: set filter & push text to header search bar!
           activeCellFilters[col] = val;
+          columnFilters[col] = val;
+          if (input) input.value = val;
+          if (container) {
+            container.classList.add('is-open', 'has-active-filter');
+          }
+          if (btn) btn.classList.add('has-filter');
         }
+
+        const group = container ? container.closest('.th-tools-group') : null;
+        if (group) {
+          group.classList.toggle('has-active-tool', Boolean(columnFilters[col] || emptyFilters[col] || (sortConfig && sortConfig.col === col)));
+        }
+
         renderTableRows();
       });
     });
@@ -1198,8 +1537,19 @@
                 </button>
               </div>
 
-              <!-- Top Right Corner: View Button -->
+              <!-- Top Right Corner: Sort By and View Buttons -->
               <div class="ui-toolbar-right">
+                <div class="ui-sort-dropdown-wrap">
+                  <span class="sort-by-label">Sort by:</span>
+                  <button class="btn-sort-toggle" id="btn-sort-toggle" aria-expanded="false" title="Sort records">
+                    <span id="current-sort-label">${sortConfig ? QrewUI.escapeHtml(sortConfig.label) : 'Date (Newest)'}</span>
+                    <svg class="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="6 9 12 15 18 9"/>
+                    </svg>
+                  </button>
+                  <div class="ui-sort-menu" id="ui-sort-menu"></div>
+                </div>
+
                 <div class="ui-view-dropdown-wrap">
                   <button class="btn-view-toggle" id="btn-view-toggle" aria-expanded="false" title="Customize Columns">
                     <svg class="view-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1228,18 +1578,10 @@
                 <thead>
                   <tr>
                     <!-- Record ID Column -->
-                    <th class="resizable-th" data-col="recordId" style="width: 140px;">
+                    <th class="resizable-th" data-col="recordId" style="width: 145px;">
                       <div class="th-header-inner">
                         <span class="th-title-text">Record ID</span>
-                        <div class="th-search-container ${columnFilters.recordId ? 'has-active-filter' : ''}" data-col="recordId">
-                          <button class="th-search-btn ${columnFilters.recordId ? 'has-filter' : ''}" data-col="recordId" title="Search Record ID">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                          </button>
-                          <div class="th-search-input-wrap">
-                            <input type="text" class="th-search-input" placeholder="Search ID..." data-col="recordId" value="${QrewUI.escapeHtml(columnFilters.recordId)}" autocomplete="off">
-                            <button class="th-search-clear-btn" data-col="recordId" title="Clear">✕</button>
-                          </div>
-                        </div>
+                        ${renderThTools('recordId', 'Record ID')}
                       </div>
                       <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
                     </th>
@@ -1248,83 +1590,43 @@
                     <th class="resizable-th" data-col="spentBy" style="width: 220px;">
                       <div class="th-header-inner">
                         <span class="th-title-text">Spent By</span>
-                        <div class="th-search-container ${columnFilters.spentBy ? 'has-active-filter' : ''}" data-col="spentBy">
-                          <button class="th-search-btn ${columnFilters.spentBy ? 'has-filter' : ''}" data-col="spentBy" title="Search Spent By">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                          </button>
-                          <div class="th-search-input-wrap">
-                            <input type="text" class="th-search-input" placeholder="Search..." data-col="spentBy" value="${QrewUI.escapeHtml(columnFilters.spentBy)}" autocomplete="off">
-                            <button class="th-search-clear-btn" data-col="spentBy" title="Clear">✕</button>
-                          </div>
-                        </div>
+                        ${renderThTools('spentBy', 'Spent By')}
                       </div>
                       <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
                     </th>
 
                     <!-- Category Column -->
-                    <th class="resizable-th" data-col="category" style="width: 170px;">
+                    <th class="resizable-th" data-col="category" style="width: 180px;">
                       <div class="th-header-inner">
                         <span class="th-title-text">Category</span>
-                        <div class="th-search-container ${columnFilters.category ? 'has-active-filter' : ''}" data-col="category">
-                          <button class="th-search-btn ${columnFilters.category ? 'has-filter' : ''}" data-col="category" title="Search Category">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                          </button>
-                          <div class="th-search-input-wrap">
-                            <input type="text" class="th-search-input" placeholder="Search..." data-col="category" value="${QrewUI.escapeHtml(columnFilters.category)}" autocomplete="off">
-                            <button class="th-search-clear-btn" data-col="category" title="Clear">✕</button>
-                          </div>
-                        </div>
+                        ${renderThTools('category', 'Category')}
                       </div>
                       <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
                     </th>
 
                     <!-- Amount Column -->
-                    <th class="resizable-th" data-col="amount" style="width: 135px;">
+                    <th class="resizable-th" data-col="amount" style="width: 145px;">
                       <div class="th-header-inner">
                         <span class="th-title-text">Amount</span>
-                        <div class="th-search-container ${columnFilters.amount ? 'has-active-filter' : ''}" data-col="amount">
-                          <button class="th-search-btn ${columnFilters.amount ? 'has-filter' : ''}" data-col="amount" title="Search Amount">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                          </button>
-                          <div class="th-search-input-wrap">
-                            <input type="text" class="th-search-input" placeholder="Search..." data-col="amount" value="${QrewUI.escapeHtml(columnFilters.amount)}" autocomplete="off">
-                            <button class="th-search-clear-btn" data-col="amount" title="Clear">✕</button>
-                          </div>
-                        </div>
+                        ${renderThTools('amount', 'Amount')}
                       </div>
                       <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
                     </th>
 
                     <!-- Date Column -->
-                    <th class="resizable-th" data-col="date" style="width: 150px;">
+                    <th class="resizable-th" data-col="date" style="width: 160px;">
                       <div class="th-header-inner">
                         <span class="th-title-text">Date</span>
-                        <div class="th-search-container ${columnFilters.date ? 'has-active-filter' : ''}" data-col="date">
-                          <button class="th-search-btn ${columnFilters.date ? 'has-filter' : ''}" data-col="date" title="Search Date">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                          </button>
-                          <div class="th-search-input-wrap">
-                            <input type="text" class="th-search-input" placeholder="Search..." data-col="date" value="${QrewUI.escapeHtml(columnFilters.date)}" autocomplete="off">
-                            <button class="th-search-clear-btn" data-col="date" title="Clear">✕</button>
-                          </div>
-                        </div>
+                        ${renderThTools('date', 'Date')}
                       </div>
                       <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
                     </th>
 
                     <!-- File / Project Column -->
-                    <th class="resizable-th" data-col="file" style="width: 190px;">
+                    <th class="resizable-th" data-col="file" style="width: 195px;">
                       <div class="th-header-inner">
                         <span class="th-title-text">File / Project</span>
-                        <div class="th-search-container ${columnFilters.file ? 'has-active-filter' : ''}" data-col="file">
-                          <button class="th-search-btn ${columnFilters.file ? 'has-filter' : ''}" data-col="file" title="Search File">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                          </button>
-                          <div class="th-search-input-wrap">
-                            <input type="text" class="th-search-input" placeholder="Search..." data-col="file" value="${QrewUI.escapeHtml(columnFilters.file)}" autocomplete="off">
-                            <button class="th-search-clear-btn" data-col="file" title="Clear">✕</button>
-                          </div>
-                        </div>
+                        ${renderThTools('file', 'File / Project')}
                       </div>
                       <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
                     </th>
@@ -1363,7 +1665,8 @@
 
         renderTableRows();
         setupExcelColumnResizing();
-        setupHeaderSearch();
+        setupHeaderActions();
+        setupSortByDropdown();
         setupViewDropdown();
         applyColumnVisibility();
       } else {

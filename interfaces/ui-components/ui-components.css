@@ -216,6 +216,167 @@
   white-space: nowrap;
 }
 
+/* Toolbar Sort By Dropdown - Matching media_1795501446156_7fca88c7.png */
+.ui-sort-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sort-by-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.btn-sort-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background-color: var(--color-surface-white, #FFFFFF);
+  border: 1px solid var(--color-border, #D5D0C7);
+  border-radius: 6px;
+  padding: 6px 11px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary, #1F1D1A);
+  cursor: pointer;
+  user-select: none;
+  transition: all var(--transition-fast, 0.15s ease);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  min-width: 140px;
+}
+
+.btn-sort-toggle:hover,
+.btn-sort-toggle.is-active {
+  background-color: var(--color-surface, #F4F3F0);
+  border-color: var(--color-border-hover, #B5B0A6);
+  color: var(--color-text-primary, #1F1D1A);
+}
+
+.sort-chevron-icon {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  transition: transform var(--transition-fast);
+}
+
+.btn-sort-toggle.is-active .sort-chevron-icon {
+  transform: rotate(180deg);
+}
+
+[data-theme="dark"] .btn-sort-toggle {
+  background-color: #242426;
+  border-color: #38383B;
+  color: #EDEDED;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+[data-theme="dark"] .btn-sort-toggle:hover,
+[data-theme="dark"] .btn-sort-toggle.is-active {
+  background-color: #2E2E32;
+  border-color: #4C4C52;
+  color: #FFFFFF;
+}
+
+/* Floating Sort Menu (Matching media_1795501446156_7fca88c7.png) */
+.ui-sort-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  min-width: 220px;
+  max-height: 380px;
+  overflow-y: auto;
+  background-color: #161618;
+  border: 1px solid #303033;
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 14px 34px -4px rgba(0, 0, 0, 0.65), 0 4px 10px -2px rgba(0, 0, 0, 0.45);
+  z-index: 1050;
+  animation: fadeIn 0.12s ease-out;
+}
+
+.ui-sort-menu.is-open {
+  display: block;
+}
+
+[data-theme="light"] .ui-sort-menu {
+  background-color: #FFFFFF;
+  border-color: #E2E0DC;
+  box-shadow: 0 12px 28px -4px rgba(0, 0, 0, 0.14), 0 4px 8px -2px rgba(0, 0, 0, 0.06);
+}
+
+.sort-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #E4E4E7;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sort-menu-item:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+}
+
+[data-theme="light"] .sort-menu-item {
+  color: #27272A;
+}
+
+[data-theme="light"] .sort-menu-item:hover {
+  background-color: #F4F3F0;
+  color: #09090B;
+}
+
+.sort-menu-item.is-active {
+  font-weight: 600;
+  color: #FFFFFF;
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="light"] .sort-menu-item.is-active {
+  color: var(--color-accent);
+  background-color: #F5EAE4;
+}
+
+.sort-item-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: #FFFFFF;
+  margin-left: 8px;
+  flex-shrink: 0;
+}
+
+[data-theme="light"] .sort-item-check {
+  color: var(--color-accent);
+}
+
+.sort-menu-item:not(.is-active) .sort-item-check {
+  visibility: hidden;
+}
+
+.sort-menu-divider {
+  height: 1px;
+  background-color: #2C2C2E;
+  margin: 5px 0;
+}
+
+[data-theme="light"] .sort-menu-divider {
+  background-color: #EBEAE6;
+}
+
 /* View Column Toggle Dropdown - Matching Reference Image */
 .ui-view-dropdown-wrap {
   position: relative;
@@ -589,73 +750,77 @@ body.is-resizing-col * {
   text-decoration: none;
 }
 
-/* Small In-Header Search Button & Inline Input - Hidden by default, visible on th hover */
-.th-search-container {
+/* Header Tools Group (Search, Empty filter, Sort) - Hidden by default, visible on th hover or when active */
+.th-tools-group {
   display: inline-flex;
   align-items: center;
-  position: relative;
+  gap: 3px;
   flex-shrink: 0;
   opacity: 0;
   visibility: hidden;
   transition: opacity var(--transition-fast), visibility var(--transition-fast);
 }
 
-.resizable-th:hover .th-search-container {
-  opacity: 1;
-  visibility: visible;
-}
-
-.th-search-container.is-open,
-.th-search-container:focus-within,
-.th-search-container.has-active-filter {
+.resizable-th:hover .th-tools-group,
+.th-tools-group.has-active-tool,
+.th-tools-group:focus-within {
   opacity: 1 !important;
   visibility: visible !important;
 }
 
-.th-search-btn {
+.th-tool-btn {
   background: transparent;
   border: 1px solid transparent;
   color: var(--color-text-muted);
   width: 22px;
   height: 22px;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-xs, 4px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  opacity: 0.7;
+  opacity: 0.75;
   transition: all var(--transition-fast);
   flex-shrink: 0;
   padding: 0;
 }
 
-.resizable-th:hover .th-search-btn,
-.th-search-btn:hover {
+.resizable-th:hover .th-tool-btn,
+.th-tool-btn:hover {
   opacity: 1;
   background-color: var(--color-surface);
   border-color: var(--color-border);
   color: var(--color-accent);
 }
 
-.th-search-container.is-open .th-search-btn {
-  color: var(--color-accent);
-  background-color: var(--color-surface);
-  border-color: var(--color-border);
-  opacity: 1;
-}
-
-.th-search-btn.has-filter {
+.th-tool-btn.has-filter,
+.th-tool-btn.is-active {
   color: var(--color-accent) !important;
   border-color: var(--color-accent) !important;
   background-color: var(--panel-accent-light, #F5EAE4) !important;
   opacity: 1 !important;
 }
 
+[data-theme="dark"] .th-tool-btn.has-filter,
+[data-theme="dark"] .th-tool-btn.is-active {
+  color: #FFFFFF !important;
+  border-color: #9E5334 !important;
+  background-color: #9E5334 !important;
+}
+
+/* Specific Search Container inside th-tools-group */
+.th-search-container {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+}
+
 .th-search-input-wrap {
   display: none;
   align-items: center;
   position: relative;
-  margin-left: 4px;
+  margin-left: 3px;
   animation: fadeIn 0.15s ease-out;
 }
 
@@ -664,13 +829,13 @@ body.is-resizing-col * {
 }
 
 .th-search-input {
-  width: 95px;
-  height: 24px;
-  padding: 2px 20px 2px 7px;
-  font-size: 11.5px;
+  width: 90px;
+  height: 22px;
+  padding: 2px 18px 2px 6px;
+  font-size: 11px;
   font-family: inherit;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-xs, 4px);
   background: var(--color-surface);
   color: var(--color-text-primary);
   outline: none;
@@ -681,7 +846,7 @@ body.is-resizing-col * {
   border-color: var(--color-accent);
   background: var(--color-surface-white);
   box-shadow: 0 0 0 2px var(--color-accent-subtle, rgba(158, 83, 52, 0.15));
-  width: 115px;
+  width: 105px;
 }
 
 .th-search-clear-btn {
