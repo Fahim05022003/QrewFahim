@@ -1534,6 +1534,554 @@
     QrewUI.showToast(`Record ${item.recordId} restored to Active Records`, 'success');
   };
 
+  // Workspaces and Interfaces Directory definition for Overview
+  const WORKSPACE_DIRECTORIES = [
+    {
+      category: 'UI Components & Elements',
+      description: 'Production-ready reusable interactive UI patterns and data presentation components.',
+      items: [
+        {
+          id: 'table',
+          title: 'Interactive Data Table',
+          route: '#ui-components/table',
+          icon: 'table',
+          badge: 'Component',
+          badgeColor: '#9E5334',
+          description: 'Advanced data grid with independent Excel-style column resizing, compound multi-cell filters, in-header search, empty filter, and bidirectional sorting.',
+          tags: ['Excel Resizing', 'Multi-Cell Filter', 'Sorting', 'Archive/Restore']
+        }
+      ]
+    },
+    {
+      category: 'Platform & Administration',
+      description: 'System-level administration, multi-tenant directory, and platform governance.',
+      items: [
+        {
+          id: 'landing',
+          title: 'Platform Landing Page',
+          route: '#landing',
+          icon: 'layers',
+          badge: 'Public Platform',
+          badgeColor: '#2563EB',
+          description: 'Public-facing presentation landing page showcasing Qrew platform features, marketing hero, and tenant portal links.',
+          tags: ['qrew.com', 'Marketing', 'Portal Links']
+        },
+        {
+          id: 'platform',
+          title: 'Platform Tenants Management',
+          route: '#platform',
+          icon: 'tenants',
+          badge: 'Platform Level',
+          badgeColor: '#7C3AED',
+          description: 'Master multi-tenant directory for managing client organizations, provisioning new tenants, configuring domains, and plan status.',
+          tags: ['Multi-Tenant', 'Provisioning', 'Organizations']
+        },
+        {
+          id: 'super-admin',
+          title: 'Super Admin Workspace',
+          route: '#super-admin',
+          icon: 'shield',
+          badge: 'Super Admin',
+          badgeColor: '#DC2626',
+          description: 'Platform security governance, master permission catalog, cross-tenant role templates, and audit logs.',
+          tags: ['Permissions', 'RBAC Matrix', 'Audit']
+        }
+      ]
+    },
+    {
+      category: 'Tenant & Organization HQ',
+      description: 'Enterprise organization governance, branch office network, and human resources.',
+      items: [
+        {
+          id: 'tenant-landing',
+          title: 'Tenant Portal Landing',
+          route: '#tenant-landing',
+          icon: 'building2',
+          badge: 'Tenant Portal',
+          badgeColor: '#059669',
+          description: 'Branded organization gateway providing office selection and staff login for client enterprises.',
+          tags: ['Client Gateway', 'Branch Picker']
+        },
+        {
+          id: 'tenant-overview',
+          title: 'Tenant HQ Overview',
+          route: '#tenant/overview',
+          icon: 'overview',
+          badge: 'Tenant HQ',
+          badgeColor: '#0D9488',
+          description: 'Executive organization dashboard displaying key performance metrics, regional office stats, and tenant headcount.',
+          tags: ['Metrics', 'Headcount', 'Offices']
+        },
+        {
+          id: 'tenant-offices',
+          title: 'Branch Offices Directory',
+          route: '#tenant/offices',
+          icon: 'offices',
+          badge: 'Tenant HQ',
+          badgeColor: '#0284C7',
+          description: 'Manage geographical branch offices, operational locations, facility codes, and office managers.',
+          tags: ['Locations', 'Facilities', 'Branches']
+        },
+        {
+          id: 'tenant-members',
+          title: 'Members & Staff Roster',
+          route: '#tenant/members',
+          icon: 'users',
+          badge: 'Tenant HQ',
+          badgeColor: '#4F46E5',
+          description: 'Comprehensive staff directory with department assignments, role classifications, and status toggles.',
+          tags: ['Staff', 'Departments', 'Assignments']
+        },
+        {
+          id: 'tenant-roles',
+          title: 'Roles & Access Control',
+          route: '#tenant/roles',
+          icon: 'roles',
+          badge: 'Security',
+          badgeColor: '#9333EA',
+          description: 'RBAC security matrix, custom role definitions, capability sets, and privilege configurations.',
+          tags: ['Security', 'RBAC', 'Access Control']
+        },
+        {
+          id: 'tenant-settings',
+          title: 'Organization Settings',
+          route: '#tenant/settings',
+          icon: 'settings',
+          badge: 'Settings',
+          badgeColor: '#6B7280',
+          description: 'Tenant organization settings, branding accent colors, domain mappings, and invoice defaults.',
+          tags: ['Branding', 'Domains', 'Preferences']
+        }
+      ]
+    },
+    {
+      category: 'Branch & Department Operations',
+      description: 'Daily operational workbenches, departmental workflows, and branch administration.',
+      items: [
+        {
+          id: 'office',
+          title: 'Office Operations Workbench',
+          route: '#office',
+          icon: 'building',
+          badge: 'Branch Office',
+          badgeColor: '#EA580C',
+          description: 'Daily branch operations interface managing active maritime client files, vessel levies, and arrival logs.',
+          tags: ['Operations', 'Active Files', 'Expenses']
+        },
+        {
+          id: 'office-admin',
+          title: 'Office Administration',
+          route: '#office-admin',
+          icon: 'audit',
+          badge: 'Branch Admin',
+          badgeColor: '#D97706',
+          description: 'Local office administration, operational approvals, staff scheduling, and branch compliance.',
+          tags: ['Approvals', 'Compliance', 'Local Staff']
+        },
+        {
+          id: 'office-config',
+          title: 'Office Configuration',
+          route: '#office-config',
+          icon: 'invoice',
+          badge: 'Branch Config',
+          badgeColor: '#CA8A04',
+          description: 'Configurable invoice templates, local fee schedules, voucher numbering, and branch overrides.',
+          tags: ['Invoice Templates', 'Vouchers', 'Overrides']
+        },
+        {
+          id: 'department',
+          title: 'Department Workspace',
+          route: '#department',
+          icon: 'department',
+          badge: 'Department',
+          badgeColor: '#16A34A',
+          description: 'Departmental operational overview, team file queues, expense approvals, and staff distribution.',
+          tags: ['Workflows', 'File Queue', 'Approvals']
+        }
+      ]
+    },
+    {
+      category: 'Individual & User Workspace',
+      description: 'Personal workbench, user profile settings, and individual file assignments.',
+      items: [
+        {
+          id: 'member',
+          title: 'Member Workspace',
+          route: '#member',
+          icon: 'users',
+          badge: 'Staff Workbench',
+          badgeColor: '#2563EB',
+          description: 'Individual employee portal featuring assigned tasks, personal maritime files, and expense receipts.',
+          tags: ['Personal Tasks', 'Assigned Files', 'Activity']
+        },
+        {
+          id: 'profile',
+          title: 'User Profile & Preferences',
+          route: '#profile',
+          icon: 'settings',
+          badge: 'Personal',
+          badgeColor: '#64748B',
+          description: 'Personal account credentials, contact information, notification alerts, and theme preferences.',
+          tags: ['Account', 'Credentials', 'Preferences']
+        }
+      ]
+    }
+  ];
+
+  // Render Overview Hub Page
+  const renderOverviewPage = () => {
+    Qrew.dom.mainContent.innerHTML = `
+      <div class="ui-overview-container">
+        <!-- Overview Header -->
+        <div class="ui-overview-header">
+          <div class="ui-overview-header-left">
+            <div class="ui-overview-badge-row">
+              <span class="overview-pill overview-pill-primary">Central Hub</span>
+              <span class="overview-pill overview-pill-muted">15 Workspaces & Modules</span>
+              <span class="overview-pill overview-pill-success">● System Online</span>
+            </div>
+            <h1 class="ui-overview-title">Overview & Navigation Directory</h1>
+            <p class="ui-overview-subtitle">
+              Unified interface portal. Jump to any workspace across Platform, Organization HQ, Branch Operations, or explore production UI components.
+            </p>
+          </div>
+          <div class="ui-overview-header-right">
+            <div class="overview-search-box">
+              <svg class="overview-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+              <input type="text" id="overview-filter-input" placeholder="Search interfaces, modules, or tools..." autocomplete="off">
+              <button id="overview-filter-clear" class="overview-clear-btn" title="Clear filter" style="display:none;">✕</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Featured Interactive Hero: Table Component -->
+        <div class="overview-featured-hero" id="featured-table-card">
+          <div class="featured-hero-content">
+            <div class="featured-hero-tag">
+              <span class="featured-dot"></span>
+              <span>Primary Interactive Component</span>
+            </div>
+            <h2 class="featured-hero-title">Interactive Data Table</h2>
+            <p class="featured-hero-desc">
+              High-performance data grid with independent Excel-style column resizing, compound multi-cell click filters, in-header search with exact character highlighting, empty record filters, bidirectional sorting, and active/archive tabs.
+            </p>
+            <div class="featured-hero-features">
+              <span class="feat-badge">${QrewUI.getIcon('check')} Independent Column Resize</span>
+              <span class="feat-badge">${QrewUI.getIcon('check')} Compound Multi-Cell Filter</span>
+              <span class="feat-badge">${QrewUI.getIcon('check')} In-Header Search Highlighting</span>
+              <span class="feat-badge">${QrewUI.getIcon('check')} Empty Records Filter</span>
+              <span class="feat-badge">${QrewUI.getIcon('check')} Column Sort by Dropdown</span>
+              <span class="feat-badge">${QrewUI.getIcon('check')} Active & Archived Tabs</span>
+            </div>
+          </div>
+          <div class="featured-hero-action">
+            <a href="#ui-components/table" class="btn-launch-primary">
+              <span>Open Table Interface</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            </a>
+          </div>
+        </div>
+
+        <!-- Workspace Directory Sections -->
+        <div class="overview-sections-wrap" id="overview-sections-container">
+          ${WORKSPACE_DIRECTORIES.map(section => `
+            <div class="overview-category-section" data-category="${QrewUI.escapeHtml(section.category.toLowerCase())}">
+              <div class="overview-section-header">
+                <div>
+                  <h3 class="overview-section-title">${QrewUI.escapeHtml(section.category)}</h3>
+                  <p class="overview-section-desc">${QrewUI.escapeHtml(section.description)}</p>
+                </div>
+                <span class="overview-section-count">${section.items.length} items</span>
+              </div>
+              <div class="overview-cards-grid">
+                ${section.items.map(item => `
+                  <div class="overview-interface-card" data-id="${item.id}" data-route="${item.route}" data-search="${QrewUI.escapeHtml((item.title + ' ' + item.description + ' ' + (item.tags || []).join(' ') + ' ' + section.category).toLowerCase())}">
+                    <div class="card-top-row">
+                      <div class="card-icon-wrap" style="color:${item.badgeColor};">
+                        ${QrewUI.getIcon(item.icon) || QrewUI.getIcon('layers')}
+                      </div>
+                      <span class="card-scope-badge" style="background:${item.badgeColor}18;color:${item.badgeColor};border-color:${item.badgeColor}40;">
+                        ${QrewUI.escapeHtml(item.badge)}
+                      </span>
+                    </div>
+                    <h4 class="card-item-title">${QrewUI.escapeHtml(item.title)}</h4>
+                    <p class="card-item-desc">${QrewUI.escapeHtml(item.description)}</p>
+                    <div class="card-tags-row">
+                      ${(item.tags || []).map(t => `<span class="card-tag">${QrewUI.escapeHtml(t)}</span>`).join('')}
+                    </div>
+                    <div class="card-footer-action">
+                      <a href="${item.route}" class="card-nav-link">
+                        <span>Launch Interface</span>
+                        <svg class="nav-arrow-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                      </a>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+
+        <!-- No Results Fallback -->
+        <div id="overview-no-results" class="overview-empty-state" style="display:none;">
+          <div class="empty-icon-wrap">🔍</div>
+          <div class="empty-title">No matching interfaces found</div>
+          <div class="empty-desc">Try searching for different keywords like "table", "tenant", "office", "admin", or "member".</div>
+          <button class="btn btn-secondary btn-sm" id="btn-reset-overview-search" style="margin-top:12px;">Reset Search</button>
+        </div>
+      </div>
+    `;
+
+    setupOverviewEvents();
+  };
+
+  const setupOverviewEvents = () => {
+    // 1. Whole card click -> navigates to route
+    document.querySelectorAll('.overview-interface-card').forEach(card => {
+      card.onclick = (e) => {
+        if (e.target.closest('a')) return;
+        const route = card.getAttribute('data-route');
+        if (route) window.location.hash = route;
+      };
+    });
+
+    const heroCard = document.getElementById('featured-table-card');
+    if (heroCard) {
+      heroCard.onclick = (e) => {
+        if (e.target.closest('a')) return;
+        window.location.hash = '#ui-components/table';
+      };
+    }
+
+    // 2. Real-time Search Filter
+    const searchInput = document.getElementById('overview-filter-input');
+    const clearBtn = document.getElementById('overview-filter-clear');
+    const noResults = document.getElementById('overview-no-results');
+
+    if (!searchInput) return;
+
+    const performFilter = (query) => {
+      const q = query.trim().toLowerCase();
+      if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
+
+      let totalVisible = 0;
+
+      if (heroCard) {
+        const matchesHero = !q || 'interactive data table excel resizing filters search sorting active archived'.includes(q);
+        heroCard.style.display = matchesHero ? 'flex' : 'none';
+        if (matchesHero) totalVisible++;
+      }
+
+      document.querySelectorAll('.overview-category-section').forEach(section => {
+        let sectionVisibleCount = 0;
+        section.querySelectorAll('.overview-interface-card').forEach(card => {
+          const searchData = card.getAttribute('data-search') || '';
+          const matches = !q || searchData.includes(q);
+          card.style.display = matches ? 'flex' : 'none';
+          if (matches) {
+            sectionVisibleCount++;
+            totalVisible++;
+          }
+        });
+
+        section.style.display = sectionVisibleCount > 0 ? 'block' : 'none';
+      });
+
+      if (noResults) {
+        noResults.style.display = totalVisible === 0 ? 'block' : 'none';
+      }
+    };
+
+    searchInput.oninput = (e) => performFilter(e.target.value);
+
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        searchInput.value = '';
+        performFilter('');
+        searchInput.focus();
+      };
+    }
+
+    const resetBtn = document.getElementById('btn-reset-overview-search');
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        searchInput.value = '';
+        performFilter('');
+        searchInput.focus();
+      };
+    }
+  };
+
+  const renderTablePage = () => {
+    Qrew.dom.mainContent.innerHTML = `
+      <div class="ui-table-container">
+        <!-- Top Toolbar: Left (Active Clients / Archived Segmented Capsule, Search Input, Stats Badge), Right (Sort By, View Columns) -->
+        <div class="ui-table-toolbar">
+          <div class="ui-toolbar-left">
+            <!-- Segmented Control matching user's Image 1 & 2 -->
+            <div class="ui-segmented-control" role="tablist">
+              <button class="segmented-control-btn ${currentTab === 'active' ? 'active' : ''}" data-tab="active" id="tab-btn-active" title="View Active Clients">
+                <span>Active Clients</span>
+              </button>
+              <button class="segmented-control-btn ${currentTab === 'archived' ? 'active' : ''}" data-tab="archived" id="tab-btn-archived" title="View Archived">
+                <span>Archived</span>
+              </button>
+            </div>
+
+            <div class="ui-search-wrap">
+              <span class="ui-search-icon">${QrewUI.getIcon('search')}</span>
+              <input
+                type="text"
+                id="expense-table-search"
+                class="ui-search-input"
+                placeholder="Search records across all fields..."
+                value="${QrewUI.escapeHtml(searchQuery)}"
+                autocomplete="off"
+              >
+            </div>
+            <div class="ui-table-meta-badge" id="ui-table-badge">
+              Showing ${expenses.filter(e => currentTab === 'active' ? !e.archived : e.archived).length} records
+            </div>
+            <button class="btn btn-secondary btn-sm" id="btn-reset-filters" style="display:none;padding:3px 10px;font-size:12px;">
+              Reset Filters ✕
+            </button>
+          </div>
+
+          <!-- Top Right Corner: Sort By and View Buttons -->
+          <div class="ui-toolbar-right">
+            <div class="ui-sort-dropdown-wrap">
+              <span class="sort-by-label">Sort by:</span>
+              <button class="btn-sort-toggle" id="btn-sort-toggle" aria-expanded="false" title="Sort records">
+                <span id="current-sort-label">${sortConfig ? QrewUI.escapeHtml(sortConfig.label) : 'Date (Newest)'}</span>
+                <svg class="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+            </div>
+
+            <div class="ui-view-dropdown-wrap">
+              <button class="btn-view-toggle" id="btn-view-toggle" aria-expanded="false" title="Customize Columns">
+                <svg class="view-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="21" y1="4" x2="14" y2="4"/>
+                  <line x1="10" y1="4" x2="3" y2="4"/>
+                  <line x1="21" y1="12" x2="12" y2="12"/>
+                  <line x1="8" y1="12" x2="3" y2="12"/>
+                  <line x1="21" y1="20" x2="16" y2="20"/>
+                  <line x1="12" y1="20" x2="3" y2="20"/>
+                  <line x1="14" y1="1" x2="14" y2="7"/>
+                  <line x1="8" y1="9" x2="8" y2="15"/>
+                  <line x1="16" y1="17" x2="16" y2="23"/>
+                </svg>
+                <span>View</span>
+              </button>
+              <div class="ui-view-menu" id="ui-view-menu">
+                <!-- Column checklist rendered dynamically -->
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modern Data Table with Excel Column Resizing -->
+        <div class="ui-data-table-wrapper">
+          <table class="ui-data-table" id="expense-data-table">
+            <thead>
+              <tr>
+                <!-- Record ID Column -->
+                <th class="resizable-th" data-col="recordId" style="width: 145px;">
+                  <div class="th-header-inner">
+                    <span class="th-title-text">Record ID</span>
+                    ${renderThTools('recordId', 'Record ID')}
+                  </div>
+                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                </th>
+
+                <!-- Spent By Column -->
+                <th class="resizable-th" data-col="spentBy" style="width: 220px;">
+                  <div class="th-header-inner">
+                    <span class="th-title-text">Spent By</span>
+                    ${renderThTools('spentBy', 'Spent By')}
+                  </div>
+                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                </th>
+
+                <!-- Category Column -->
+                <th class="resizable-th" data-col="category" style="width: 180px;">
+                  <div class="th-header-inner">
+                    <span class="th-title-text">Category</span>
+                    ${renderThTools('category', 'Category')}
+                  </div>
+                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                </th>
+
+                <!-- Amount Column -->
+                <th class="resizable-th" data-col="amount" style="width: 145px;">
+                  <div class="th-header-inner">
+                    <span class="th-title-text">Amount</span>
+                    ${renderThTools('amount', 'Amount')}
+                  </div>
+                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                </th>
+
+                <!-- Date Column -->
+                <th class="resizable-th" data-col="date" style="width: 160px;">
+                  <div class="th-header-inner">
+                    <span class="th-title-text">Date</span>
+                    ${renderThTools('date', 'Date')}
+                  </div>
+                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                </th>
+
+                <!-- File / Project Column -->
+                <th class="resizable-th" data-col="file" style="width: 195px;">
+                  <div class="th-header-inner">
+                    <span class="th-title-text">File / Project</span>
+                    ${renderThTools('file', 'File / Project')}
+                  </div>
+                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                </th>
+
+                <!-- Actions Column -->
+                <th class="resizable-th" data-col="actions" style="width: 170px;">
+                  <div class="th-header-inner">
+                    <span class="th-title-text">Action</span>
+                  </div>
+                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="expense-table-body">
+              <!-- Rendered dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    // Search Input Event
+    const searchInput = document.getElementById('expense-table-search');
+    if (searchInput) {
+      searchInput.oninput = (e) => {
+        searchQuery = e.target.value;
+        renderTableRows();
+      };
+    }
+
+    // Tab Switching Events
+    const activeTabBtn = document.getElementById('tab-btn-active');
+    const archivedTabBtn = document.getElementById('tab-btn-archived');
+    if (activeTabBtn) activeTabBtn.onclick = () => switchTab('active');
+    if (archivedTabBtn) archivedTabBtn.onclick = () => switchTab('archived');
+
+    renderTableRows();
+    setupExcelColumnResizing();
+    setupHeaderActions();
+    setupSortByDropdown();
+    setupViewDropdown();
+    applyColumnVisibility();
+  };
+
   // Register Interface
   Qrew.registerInterface({
     id: 'ui-components',
@@ -1548,6 +2096,7 @@
     },
 
     getSidebarConfig: ({ view }) => {
+      const activeView = view === 'table' ? 'table' : 'overview';
       return {
         logoText: 'Q',
         logoBg: 'var(--panel-accent, var(--color-accent))',
@@ -1557,7 +2106,11 @@
         picker: null,
         navHtml: `
           <div class="nav-section">
-            <a class="nav-item ${view === 'table' || !view ? 'active' : ''}" href="#ui-components/table">
+            <a class="nav-item ${activeView === 'overview' ? 'active' : ''}" href="#ui-components/overview">
+              <span class="nav-icon">${QrewUI.getIcon('overview')}</span>
+              <span class="nav-label">Overview</span>
+            </a>
+            <a class="nav-item ${activeView === 'table' ? 'active' : ''}" href="#ui-components/table">
               <span class="nav-icon">${QrewUI.getIcon('table')}</span>
               <span class="nav-label">Table</span>
             </a>
@@ -1570,183 +2123,10 @@
     render: (view) => {
       if (!Qrew.dom.mainContent) return;
 
-      if (view === 'table' || !view) {
-        Qrew.dom.mainContent.innerHTML = `
-          <div class="ui-table-container">
-            <!-- Header with Title & Segmented Control matching user uploaded image -->
-            <div class="ui-table-header">
-              <div class="page-title-group">
-                <h1 class="ui-table-title">
-                  <span>Table</span>
-                </h1>
-              </div>
-
-              <!-- Segmented Control (Active Records / Archived Tabs - Matching Image) -->
-              <div class="ui-segmented-control" role="tablist">
-                <button class="segmented-control-btn ${currentTab === 'active' ? 'active' : ''}" data-tab="active" id="tab-btn-active" title="View Active Records">
-                  <span>Active Records</span>
-                  <span class="segmented-badge" id="badge-active-count">${expenses.filter(e => !e.archived).length}</span>
-                </button>
-                <button class="segmented-control-btn ${currentTab === 'archived' ? 'active' : ''}" data-tab="archived" id="tab-btn-archived" title="View Archived Records">
-                  <span>Archived</span>
-                  <span class="segmented-badge" id="badge-archived-count">${expenses.filter(e => e.archived).length}</span>
-                </button>
-              </div>
-            </div>
-
-            <!-- Toolbar: Search Input, Stats Badge, and View Columns Button (Right Corner) -->
-            <div class="ui-table-toolbar">
-              <div class="ui-toolbar-left">
-                <div class="ui-search-wrap">
-                  <span class="ui-search-icon">${QrewUI.getIcon('search')}</span>
-                  <input
-                    type="text"
-                    id="expense-table-search"
-                    class="ui-search-input"
-                    placeholder="Search records across all fields..."
-                    value="${QrewUI.escapeHtml(searchQuery)}"
-                    autocomplete="off"
-                  >
-                </div>
-                <div class="ui-table-meta-badge" id="ui-table-badge">
-                  Showing ${expenses.filter(e => !e.archived).length} records
-                </div>
-                <button class="btn btn-secondary btn-sm" id="btn-reset-filters" style="display:none;padding:3px 10px;font-size:12px;">
-                  Reset Filters ✕
-                </button>
-              </div>
-
-              <!-- Top Right Corner: Sort By and View Buttons -->
-              <div class="ui-toolbar-right">
-                <div class="ui-sort-dropdown-wrap">
-                  <span class="sort-by-label">Sort by:</span>
-                  <button class="btn-sort-toggle" id="btn-sort-toggle" aria-expanded="false" title="Sort records">
-                    <span id="current-sort-label">${sortConfig ? QrewUI.escapeHtml(sortConfig.label) : 'Date (Newest)'}</span>
-                    <svg class="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="6 9 12 15 18 9"/>
-                    </svg>
-                  </button>
-                </div>
-
-                <div class="ui-view-dropdown-wrap">
-                  <button class="btn-view-toggle" id="btn-view-toggle" aria-expanded="false" title="Customize Columns">
-                    <svg class="view-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <line x1="21" y1="4" x2="14" y2="4"/>
-                      <line x1="10" y1="4" x2="3" y2="4"/>
-                      <line x1="21" y1="12" x2="12" y2="12"/>
-                      <line x1="8" y1="12" x2="3" y2="12"/>
-                      <line x1="21" y1="20" x2="16" y2="20"/>
-                      <line x1="12" y1="20" x2="3" y2="20"/>
-                      <line x1="14" y1="1" x2="14" y2="7"/>
-                      <line x1="8" y1="9" x2="8" y2="15"/>
-                      <line x1="16" y1="17" x2="16" y2="23"/>
-                    </svg>
-                    <span>View</span>
-                  </button>
-                  <div class="ui-view-menu" id="ui-view-menu">
-                    <!-- Column checklist rendered dynamically -->
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Modern Data Table with Excel Column Resizing -->
-            <div class="ui-data-table-wrapper">
-              <table class="ui-data-table" id="expense-data-table">
-                <thead>
-                  <tr>
-                    <!-- Record ID Column -->
-                    <th class="resizable-th" data-col="recordId" style="width: 145px;">
-                      <div class="th-header-inner">
-                        <span class="th-title-text">Record ID</span>
-                        ${renderThTools('recordId', 'Record ID')}
-                      </div>
-                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                    </th>
-
-                    <!-- Spent By Column -->
-                    <th class="resizable-th" data-col="spentBy" style="width: 220px;">
-                      <div class="th-header-inner">
-                        <span class="th-title-text">Spent By</span>
-                        ${renderThTools('spentBy', 'Spent By')}
-                      </div>
-                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                    </th>
-
-                    <!-- Category Column -->
-                    <th class="resizable-th" data-col="category" style="width: 180px;">
-                      <div class="th-header-inner">
-                        <span class="th-title-text">Category</span>
-                        ${renderThTools('category', 'Category')}
-                      </div>
-                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                    </th>
-
-                    <!-- Amount Column -->
-                    <th class="resizable-th" data-col="amount" style="width: 145px;">
-                      <div class="th-header-inner">
-                        <span class="th-title-text">Amount</span>
-                        ${renderThTools('amount', 'Amount')}
-                      </div>
-                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                    </th>
-
-                    <!-- Date Column -->
-                    <th class="resizable-th" data-col="date" style="width: 160px;">
-                      <div class="th-header-inner">
-                        <span class="th-title-text">Date</span>
-                        ${renderThTools('date', 'Date')}
-                      </div>
-                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                    </th>
-
-                    <!-- File / Project Column -->
-                    <th class="resizable-th" data-col="file" style="width: 195px;">
-                      <div class="th-header-inner">
-                        <span class="th-title-text">File / Project</span>
-                        ${renderThTools('file', 'File / Project')}
-                      </div>
-                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                    </th>
-
-                    <!-- Actions Column -->
-                    <th class="resizable-th" data-col="actions" style="width: 170px;">
-                      <div class="th-header-inner">
-                        <span class="th-title-text">Action</span>
-                      </div>
-                      <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody id="expense-table-body">
-                  <!-- Rendered dynamically -->
-                </tbody>
-              </table>
-            </div>
-          </div>
-        `;
-
-        // Search Input Event
-        const searchInput = document.getElementById('expense-table-search');
-        if (searchInput) {
-          searchInput.oninput = (e) => {
-            searchQuery = e.target.value;
-            renderTableRows();
-          };
-        }
-
-        // Tab Switching Events
-        const activeTabBtn = document.getElementById('tab-btn-active');
-        const archivedTabBtn = document.getElementById('tab-btn-archived');
-        if (activeTabBtn) activeTabBtn.onclick = () => switchTab('active');
-        if (archivedTabBtn) archivedTabBtn.onclick = () => switchTab('archived');
-
-        renderTableRows();
-        setupExcelColumnResizing();
-        setupHeaderActions();
-        setupSortByDropdown();
-        setupViewDropdown();
-        applyColumnVisibility();
+      if (view === 'overview' || !view) {
+        renderOverviewPage();
+      } else if (view === 'table') {
+        renderTablePage();
       } else {
         Qrew.renderBlankTitledPage(view);
       }

@@ -62,11 +62,11 @@
     ) {
       workspace = 'ui-components';
       if (pathPart.startsWith('ui-components/')) {
-        view = pathPart.replace('ui-components/', '') || 'table';
+        view = pathPart.replace('ui-components/', '') || 'overview';
       } else if (pathPart.startsWith('ui-component/')) {
-        view = pathPart.replace('ui-component/', '') || 'table';
+        view = pathPart.replace('ui-component/', '') || 'overview';
       } else {
-        view = 'table';
+        view = 'overview';
       }
     } else if (pathPart === 'department' || pathPart.startsWith('department/')) {
       workspace = 'department';
