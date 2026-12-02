@@ -560,12 +560,14 @@
 .th-header-inner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
   width: 100%;
+  min-width: 0;
 }
 
 .th-title-text {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -757,14 +759,23 @@ body.is-resizing-col * {
   text-decoration: none;
 }
 
-/* Header Tools Group (Search, Empty filter, Sort) - Hidden by default, visible only on th hover or active search */
+/* Header Tools Group (Search, Empty filter, Sort) - Overlay so heading text is NEVER squeezed/hidden; visible only on hover or open search */
 .th-tools-group {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px 3px;
+  border-radius: 5px;
+  background-color: var(--color-surface);
+  box-shadow: -8px 0 8px -2px var(--color-surface);
   opacity: 0;
   visibility: hidden;
+  pointer-events: none;
+  z-index: 6;
   transition: opacity var(--transition-fast), visibility var(--transition-fast);
 }
 
@@ -773,6 +784,7 @@ body.is-resizing-col * {
 .th-tools-group.has-open-search {
   opacity: 1 !important;
   visibility: visible !important;
+  pointer-events: auto !important;
 }
 
 .th-tool-btn {
@@ -836,14 +848,14 @@ body.is-resizing-col * {
 }
 
 .th-search-input {
-  width: 90px;
+  width: 72px;
   height: 22px;
   padding: 2px 18px 2px 6px;
   font-size: 11px;
   font-family: inherit;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xs, 4px);
-  background: var(--color-surface);
+  background: var(--color-surface-white);
   color: var(--color-text-primary);
   outline: none;
   transition: all var(--transition-fast);
@@ -853,7 +865,7 @@ body.is-resizing-col * {
   border-color: var(--color-accent);
   background: var(--color-surface-white);
   box-shadow: 0 0 0 2px var(--color-accent-subtle, rgba(158, 83, 52, 0.15));
-  width: 105px;
+  width: 84px;
 }
 
 .th-search-clear-btn {

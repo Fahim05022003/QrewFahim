@@ -1344,6 +1344,15 @@
       file: 190,
       actions: 170
     };
+    const minWidths = {
+      recordId: 100,
+      spentBy: 95,
+      category: 95,
+      amount: 90,
+      date: 85,
+      file: 115,
+      actions: 105
+    };
 
     // Helper to lock current widths of all columns so other columns never flex or shrink
     const lockAllColumnWidths = () => {
@@ -1391,7 +1400,8 @@
 
         const onMouseMove = (moveEvent) => {
           const diff = moveEvent.pageX - startX;
-          const newWidth = Math.max(65, startWidth + diff);
+          const minW = minWidths[col] || 85;
+          const newWidth = Math.max(minW, startWidth + diff);
           const delta = newWidth - startWidth;
 
           // Update ONLY this column's width constraints

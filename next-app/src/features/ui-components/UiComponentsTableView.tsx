@@ -53,6 +53,16 @@ const DEFAULT_WIDTHS: Record<AllColKey, number> = {
   actions: 170,
 };
 
+const MIN_COLUMN_WIDTHS: Record<AllColKey, number> = {
+  recordId: 100,
+  spentBy: 95,
+  category: 95,
+  amount: 90,
+  date: 85,
+  file: 115,
+  actions: 105,
+};
+
 function isEmptyValue(val: unknown): boolean {
   if (val === null || val === undefined) return true;
   const str = String(val).trim();
@@ -449,7 +459,8 @@ export function UiComponentsTableView() {
 
     const onMouseMove = (moveEv: MouseEvent) => {
       const diff = moveEv.pageX - startX;
-      const newWidth = Math.max(65, startWidth + diff);
+      const minW = MIN_COLUMN_WIDTHS[col] || 85;
+      const newWidth = Math.max(minW, startWidth + diff);
       setColWidths((prev) => ({ ...prev, [col]: newWidth }));
     };
 
