@@ -162,13 +162,22 @@
     file: false
   };
 
+  let openHeaderSearch = {
+    recordId: false,
+    spentBy: false,
+    category: false,
+    amount: false,
+    date: false,
+    file: false
+  };
+
   const isEmptyValue = (val) => {
     if (val === null || val === undefined) return true;
     const str = String(val).trim();
     return str === '' || str === '-' || str === '—' || str === 'N/A' || str === 'None';
   };
 
-  // Comprehensive Sort Options matching user's uploaded reference image
+  // Comprehensive Sort Options
   const SORT_OPTIONS = [
     { id: 'date-desc', col: 'date', dir: 'desc', label: 'Date (Newest)' },
     { id: 'date-asc', col: 'date', dir: 'asc', label: 'Date (Oldest)' },
@@ -180,16 +189,18 @@
     { id: 'amount-desc', col: 'amount', dir: 'desc', label: 'Amount (Highest)' },
     { id: 'file-asc', col: 'file', dir: 'asc', label: 'File / Project (A-Z)' },
     { id: 'file-desc', col: 'file', dir: 'desc', label: 'File / Project (Z-A)' },
-    { id: 'recordId-asc', col: 'recordId', dir: 'asc', label: 'Record ID (Asc)' },
-    { id: 'recordId-desc', col: 'recordId', dir: 'desc', label: 'Record ID (Desc)' }
+    { id: 'recordId-asc', col: 'recordId', dir: 'asc', label: 'File ID (Asc) (default)' },
+    { id: 'recordId-desc', col: 'recordId', dir: 'desc', label: 'File ID (Desc)' }
   ];
 
-  let sortConfig = { id: 'date-desc', col: 'date', dir: 'desc', label: 'Date (Newest)' };
+  const SEARCH_MENU_COLS = new Set(['spentBy', 'category', 'file']);
+
+  let sortConfig = { id: 'recordId-asc', col: 'recordId', dir: 'asc', label: 'File ID (Asc) (default)' };
   let currentTab = 'active'; // 'active' | 'archived'
 
   // Column definitions for the Table View
   const TABLE_COLUMNS = [
-    { id: 'recordId', label: 'Record ID' },
+    { id: 'recordId', label: 'File ID' },
     { id: 'spentBy', label: 'Spent By' },
     { id: 'category', label: 'Category' },
     { id: 'amount', label: 'Amount' },
@@ -197,6 +208,8 @@
     { id: 'file', label: 'File / Project' },
     { id: 'actions', label: 'Action' }
   ];
+
+  let columnOrder = TABLE_COLUMNS.map(c => c.id);
 
   // Column Visibility State (true = visible with checkmark, false = hidden)
   let columnVisibility = {
@@ -473,13 +486,14 @@
   // Generate HTML for each column header's tools (Search, Empty filter, Sort)
   const renderThTools = (colKey, colName) => {
     const isSearchActive = Boolean(columnFilters[colKey]);
+    const isOpenSearch = Boolean(openHeaderSearch[colKey] || isSearchActive);
     const isEmptyActive = Boolean(emptyFilters[colKey]);
     const isSortActive = Boolean(sortConfig && sortConfig.col === colKey);
 
     return `
-      <div class="th-tools-group ${isSearchActive ? 'has-open-search' : ''}">
+      <div class="th-tools-group ${isOpenSearch ? 'has-open-search' : ''}">
         <!-- Search Tool -->
-        <div class="th-search-container ${isSearchActive ? 'has-active-filter is-open' : ''}" data-col="${colKey}">
+        <div class="th-search-container ${isSearchActive ? 'has-active-filter ' : ''}${isOpenSearch ? 'is-open' : ''}" data-col="${colKey}">
           <button class="th-tool-btn th-search-btn ${isSearchActive ? 'has-filter' : ''}" data-col="${colKey}" title="Search ${colName}">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </button>
@@ -510,9 +524,145 @@
     `;
   };
 
-  // Open Floating Sort Menu matching media_1795501446156_7fca88c7.png
+  // Open Floating Sort Menu
   let sortMenuAnchor = null;
+  let colFilterMenuCol = null;
+
+  const closeColFilterMenu = () => {
+    const menu = document.getElementById('ui-col-filter-menu');
+    if (menu) {
+      menu.classList.remove('is-open');
+    }
+    colFilterMenuCol = null;
+  };
+
+  const getColFilterOptions = (colKey) => {
+    if (!colKey) return [];
+    const seen = new Set();
+    expenses.forEach(item => {
+      if (currentTab === 'active' && item.archived) return;
+      if (currentTab === 'archived' && !item.archived) return;
+      const val = String(item[colKey] || '').trim();
+      if (!val || val === '-') return;
+      seen.add(val);
+    });
+    const rawQuery = (columnFilters[colKey] || '').trim();
+    const isExactActive = activeCellFilters[colKey] && rawQuery === activeCellFilters[colKey];
+    const filterQ = isExactActive ? '' : rawQuery.toLowerCase();
+    return Array.from(seen)
+      .filter(v => !filterQ || v.toLowerCase().includes(filterQ))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  };
+
+  const renderColFilterMenuItems = (colKey) => {
+    const menu = document.getElementById('ui-col-filter-menu');
+    if (!menu || !colKey) return;
+    const colDef = TABLE_COLUMNS.find(c => c.id === colKey);
+    const items = getColFilterOptions(colKey);
+    const currentSelected = activeCellFilters[colKey] || (columnFilters[colKey] || '').trim();
+
+    let html = `<div class="col-filter-menu-header">Filter ${QrewUI.escapeHtml(colDef ? colDef.label : colKey)}</div>`;
+    if (items.length === 0) {
+      html += `<div class="col-filter-menu-empty">No matching items</div>`;
+    } else {
+      html += items.map(val => {
+        const isSelected = currentSelected && currentSelected.toLowerCase() === val.toLowerCase();
+        return `
+          <div class="sort-menu-item ${isSelected ? 'is-active' : ''}" data-val="${QrewUI.escapeHtml(val)}">
+            <span class="sort-item-label">${QrewUI.escapeHtml(val)}</span>
+            <span class="sort-item-check">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </span>
+          </div>
+        `;
+      }).join('');
+    }
+    menu.innerHTML = html;
+
+    menu.querySelectorAll('.sort-menu-item').forEach(item => {
+      item.onclick = (e) => {
+        e.stopPropagation();
+        const val = item.getAttribute('data-val');
+        if (!val) return;
+        const thSearchContainer = document.querySelector(`.th-search-container[data-col="${colKey}"]`);
+        const input = thSearchContainer ? thSearchContainer.querySelector('.th-search-input') : null;
+        const btn = thSearchContainer ? thSearchContainer.querySelector('.th-search-btn') : null;
+        const group = thSearchContainer ? thSearchContainer.closest('.th-tools-group') : null;
+
+        if (activeCellFilters[colKey] === val || columnFilters[colKey] === val) {
+          activeCellFilters[colKey] = null;
+          columnFilters[colKey] = '';
+          openHeaderSearch[colKey] = false;
+          if (input) input.value = '';
+          if (thSearchContainer) thSearchContainer.classList.remove('is-open', 'has-active-filter');
+          if (btn) btn.classList.remove('has-filter');
+          if (group) group.classList.remove('has-open-search');
+        } else {
+          activeCellFilters[colKey] = val;
+          columnFilters[colKey] = val;
+          openHeaderSearch[colKey] = true;
+          if (input) input.value = val;
+          if (thSearchContainer) thSearchContainer.classList.add('is-open', 'has-active-filter');
+          if (btn) btn.classList.add('has-filter');
+          if (group) group.classList.add('has-open-search');
+        }
+        closeColFilterMenu();
+        renderTableRows();
+      };
+    });
+  };
+
+  const openColFilterMenu = (colKey, anchorEl) => {
+    closeSortMenu();
+    const viewMenu = document.getElementById('ui-view-menu');
+    const viewBtn = document.getElementById('btn-view-toggle');
+    if (viewMenu) viewMenu.classList.remove('is-open');
+    if (viewBtn) viewBtn.classList.remove('is-active');
+
+    let menu = document.getElementById('ui-col-filter-menu');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'ui-col-filter-menu';
+      menu.className = 'ui-sort-menu ui-col-filter-menu';
+      document.body.appendChild(menu);
+    } else if (menu.parentElement !== document.body) {
+      document.body.appendChild(menu);
+    }
+
+    colFilterMenuCol = colKey;
+    renderColFilterMenuItems(colKey);
+
+    menu.classList.add('is-open');
+    const thEl = (anchorEl && anchorEl.closest('th')) || anchorEl;
+    const rect = thEl.getBoundingClientRect();
+    const menuWidth = Math.max(195, Math.min(240, Math.round(rect.width) + 20));
+    const spaceBelow = window.innerHeight - rect.bottom;
+
+    menu.style.position = 'fixed';
+    menu.style.zIndex = '999999';
+    menu.style.minWidth = `${menuWidth}px`;
+
+    if (spaceBelow < 240 && rect.top > spaceBelow) {
+      menu.style.top = 'auto';
+      menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
+    } else {
+      menu.style.top = `${rect.bottom + 6}px`;
+      menu.style.bottom = 'auto';
+    }
+
+    if (rect.left + menuWidth > window.innerWidth - 12) {
+      menu.style.left = 'auto';
+      menu.style.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+    } else {
+      menu.style.left = `${Math.max(12, rect.left)}px`;
+      menu.style.right = 'auto';
+    }
+  };
+
   const openSortMenu = (anchorEl, focusCol) => {
+    closeColFilterMenu();
     let menu = document.getElementById('ui-sort-menu');
     if (!menu) {
       menu = document.createElement('div');
@@ -537,15 +687,7 @@
       options = [
         ...colOpts,
         { isDivider: true },
-        { id: 'clear', col: null, dir: null, label: 'Clear Sorting (Default)' },
-        { isDivider: true },
         ...otherOpts
-      ];
-    } else {
-      options = [
-        ...options,
-        { isDivider: true },
-        { id: 'clear', col: null, dir: null, label: 'Clear Sorting (Default)' }
       ];
     }
 
@@ -626,32 +768,52 @@
   };
 
   document.addEventListener('click', (e) => {
-    const menu = document.getElementById('ui-sort-menu');
-    if (menu && menu.classList.contains('is-open')) {
-      if (!menu.contains(e.target) && (!sortMenuAnchor || !sortMenuAnchor.contains(e.target))) {
+    const sortMenu = document.getElementById('ui-sort-menu');
+    if (sortMenu && sortMenu.classList.contains('is-open')) {
+      if (!sortMenu.contains(e.target) && (!sortMenuAnchor || !sortMenuAnchor.contains(e.target))) {
         closeSortMenu();
+      }
+    }
+    const filterMenu = document.getElementById('ui-col-filter-menu');
+    if (filterMenu && filterMenu.classList.contains('is-open')) {
+      const activeSearchContainer = colFilterMenuCol
+        ? document.querySelector(`.th-search-container[data-col="${colFilterMenuCol}"]`)
+        : null;
+      if (!filterMenu.contains(e.target) && (!activeSearchContainer || !activeSearchContainer.contains(e.target))) {
+        closeColFilterMenu();
       }
     }
   });
 
   window.addEventListener('scroll', () => {
-    const menu = document.getElementById('ui-sort-menu');
-    if (menu && menu.classList.contains('is-open')) {
+    const sortMenu = document.getElementById('ui-sort-menu');
+    if (sortMenu && sortMenu.classList.contains('is-open')) {
       closeSortMenu();
+    }
+    const filterMenu = document.getElementById('ui-col-filter-menu');
+    if (filterMenu && filterMenu.classList.contains('is-open')) {
+      closeColFilterMenu();
     }
   }, { passive: true });
 
   window.addEventListener('resize', () => {
-    const menu = document.getElementById('ui-sort-menu');
-    if (menu && menu.classList.contains('is-open')) {
+    const sortMenu = document.getElementById('ui-sort-menu');
+    if (sortMenu && sortMenu.classList.contains('is-open')) {
       closeSortMenu();
+    }
+    const filterMenu = document.getElementById('ui-col-filter-menu');
+    if (filterMenu && filterMenu.classList.contains('is-open')) {
+      closeColFilterMenu();
+    }
+    if (typeof syncTableLayoutWidths === 'function') {
+      syncTableLayoutWidths();
     }
   });
 
   const updateSortUi = () => {
     const labelEl = document.getElementById('current-sort-label');
     if (labelEl) {
-      labelEl.textContent = sortConfig ? sortConfig.label : 'Default';
+      labelEl.textContent = sortConfig ? sortConfig.label : 'File ID (Asc) (default)';
     }
 
     document.querySelectorAll('.th-sort-btn').forEach(btn => {
@@ -697,6 +859,7 @@
       const btn = container.querySelector('.th-search-btn');
       const input = container.querySelector('.th-search-input');
       const clearBtn = container.querySelector('.th-search-clear-btn');
+      const group = container.closest('.th-tools-group');
 
       if (!btn || !input) return;
 
@@ -705,13 +868,37 @@
         const isOpen = container.classList.contains('is-open');
         if (isOpen) {
           if (!input.value.trim()) {
+            openHeaderSearch[col] = false;
             container.classList.remove('is-open');
+            if (group) group.classList.remove('has-open-search');
+            if (colFilterMenuCol === col) closeColFilterMenu();
           } else {
+            if (SEARCH_MENU_COLS.has(col)) {
+              openColFilterMenu(col, btn);
+            }
             input.focus();
           }
         } else {
+          openHeaderSearch[col] = true;
           container.classList.add('is-open');
+          if (group) group.classList.add('has-open-search');
+          if (SEARCH_MENU_COLS.has(col)) {
+            openColFilterMenu(col, btn);
+          }
           setTimeout(() => input.focus(), 50);
+        }
+      };
+
+      input.onclick = (e) => {
+        e.stopPropagation();
+        if (SEARCH_MENU_COLS.has(col)) {
+          openColFilterMenu(col, input);
+        }
+      };
+
+      input.onfocus = () => {
+        if (SEARCH_MENU_COLS.has(col)) {
+          openColFilterMenu(col, input);
         }
       };
 
@@ -725,9 +912,11 @@
           btn.classList.remove('has-filter');
           container.classList.remove('has-active-filter');
         }
-        const group = container.closest('.th-tools-group');
         if (group) {
-          group.classList.toggle('has-open-search', Boolean(e.target.value.trim()));
+          group.classList.add('has-open-search');
+        }
+        if (SEARCH_MENU_COLS.has(col)) {
+          openColFilterMenu(col, input);
         }
         renderTableRows();
       };
@@ -735,20 +924,21 @@
       input.onkeydown = (e) => {
         if (e.key === 'Escape') {
           if (!input.value.trim()) {
+            openHeaderSearch[col] = false;
             container.classList.remove('is-open');
+            if (group) group.classList.remove('has-open-search');
           } else {
             input.value = '';
             columnFilters[col] = '';
             activeCellFilters[col] = null;
+            openHeaderSearch[col] = false;
             btn.classList.remove('has-filter');
             container.classList.remove('has-active-filter');
             container.classList.remove('is-open');
-            const group = container.closest('.th-tools-group');
-            if (group) {
-              group.classList.remove('has-open-search');
-            }
+            if (group) group.classList.remove('has-open-search');
             renderTableRows();
           }
+          if (colFilterMenuCol === col) closeColFilterMenu();
         }
       };
 
@@ -758,13 +948,12 @@
           input.value = '';
           columnFilters[col] = '';
           activeCellFilters[col] = null;
+          openHeaderSearch[col] = false;
           btn.classList.remove('has-filter');
           container.classList.remove('has-active-filter');
           container.classList.remove('is-open');
-          const group = container.closest('.th-tools-group');
-          if (group) {
-            group.classList.remove('has-open-search');
-          }
+          if (group) group.classList.remove('has-open-search');
+          if (colFilterMenuCol === col) closeColFilterMenu();
           renderTableRows();
         };
       }
@@ -815,16 +1004,27 @@
     });
 
     // Close empty search inputs when clicking outside
-    document.addEventListener('click', (e) => {
-      table.querySelectorAll('.th-search-container.is-open').forEach(container => {
-        if (!container.contains(e.target)) {
-          const input = container.querySelector('.th-search-input');
-          if (input && !input.value.trim()) {
-            container.classList.remove('is-open');
+    if (!document._uiHeaderOutsideClickBound) {
+      document._uiHeaderOutsideClickBound = true;
+      document.addEventListener('click', (e) => {
+        const activeTable = document.getElementById('expense-data-table');
+        if (!activeTable) return;
+        const filterMenu = document.getElementById('ui-col-filter-menu');
+        activeTable.querySelectorAll('.th-search-container.is-open').forEach(container => {
+          const col = container.getAttribute('data-col');
+          const insideFilterMenu = filterMenu && filterMenu.contains(e.target) && colFilterMenuCol === col;
+          if (!container.contains(e.target) && !insideFilterMenu) {
+            const input = container.querySelector('.th-search-input');
+            if (input && !input.value.trim()) {
+              openHeaderSearch[col] = false;
+              container.classList.remove('is-open');
+              const group = container.closest('.th-tools-group');
+              if (group) group.classList.remove('has-open-search');
+            }
           }
-        }
+        });
       });
-    });
+    }
   };
 
   // Setup Toolbar Sort By Dropdown
@@ -836,6 +1036,51 @@
       e.stopPropagation();
       openSortMenu(btn, null);
     };
+  };
+
+  // Sync Table Widths so shrinking columns expands ONLY Action column with no empty gap
+  const syncTableLayoutWidths = () => {
+    const table = document.getElementById('expense-data-table');
+    if (!table) return;
+    const wrapper = table.closest('.ui-data-table-wrapper');
+    const wrapperWidth = wrapper ? wrapper.clientWidth : 0;
+
+    let otherSum = 0;
+    columnOrder.forEach(col => {
+      if (col === 'actions' || columnVisibility[col] === false) return;
+      otherSum += (savedColumnWidths[col] || 150);
+    });
+
+    const baseActionsW = savedColumnWidths.actions || 170;
+    const effectiveActionsW = columnVisibility.actions !== false
+      ? (wrapperWidth > 0 ? Math.max(baseActionsW, wrapperWidth - otherSum) : baseActionsW)
+      : 0;
+    const isActionsExpanded = Boolean(
+      columnVisibility.actions !== false && wrapperWidth > 0 && (wrapperWidth - otherSum) > baseActionsW + 1
+    );
+
+    table.querySelectorAll('thead th.resizable-th').forEach(th => {
+      const col = th.getAttribute('data-col');
+      if (columnVisibility[col] === false) return;
+      const w = col === 'actions' ? effectiveActionsW : (savedColumnWidths[col] || 150);
+      th.style.width = `${w}px`;
+      th.style.minWidth = `${w}px`;
+      th.style.maxWidth = `${w}px`;
+      th.classList.toggle('is-narrow-col', w < 175);
+      if (col === 'actions') {
+        th.classList.toggle('is-actions-expanded', isActionsExpanded);
+      }
+    });
+
+    table.querySelectorAll('tbody td[data-col="actions"]').forEach(td => {
+      td.classList.toggle('is-actions-expanded', isActionsExpanded);
+    });
+
+    const totalWidth = otherSum + effectiveActionsW;
+    if (totalWidth > 0) {
+      table.style.width = `${totalWidth}px`;
+      table.style.minWidth = '0';
+    }
   };
 
   // Apply Column Visibility (hides unchecked columns and recalculates table width)
@@ -859,33 +1104,34 @@
       `).join('\n');
     }
 
-    // Re-adjust total table width to sum of visible columns
-    const table = document.getElementById('expense-data-table');
-    if (table) {
-      const headers = Array.from(table.querySelectorAll('thead th.resizable-th'));
-      let totalWidth = 0;
-      headers.forEach(h => {
-        const col = h.getAttribute('data-col');
-        if (columnVisibility[col] !== false) {
-          const w = savedColumnWidths[col] || Math.round(h.getBoundingClientRect().width) || 150;
-          totalWidth += w;
-        }
-      });
-      if (totalWidth > 0) {
-        table.style.width = `${totalWidth}px`;
-      }
-    }
+    syncTableLayoutWidths();
   };
 
-  // Render View Column Dropdown Items
+  // Smooth Pointer Drag-and-Drop Reorder & Render View Column Dropdown Items
+  let justDraggedViewCol = false;
+
   const renderViewMenu = () => {
     const menu = document.getElementById('ui-view-menu');
     if (!menu) return;
 
-    menu.innerHTML = TABLE_COLUMNS.map(col => {
+    const orderedCols = columnOrder
+      .map(id => TABLE_COLUMNS.find(c => c.id === id))
+      .filter(Boolean);
+
+    menu.innerHTML = orderedCols.map(col => {
       const isVisible = columnVisibility[col.id] !== false;
       return `
         <div class="view-menu-item ${isVisible ? '' : 'is-hidden'}" data-col="${col.id}">
+          <span class="view-drag-handle" title="Drag to reorder column">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="9" cy="6" r="1.75"/>
+              <circle cx="15" cy="6" r="1.75"/>
+              <circle cx="9" cy="12" r="1.75"/>
+              <circle cx="15" cy="12" r="1.75"/>
+              <circle cx="9" cy="18" r="1.75"/>
+              <circle cx="15" cy="18" r="1.75"/>
+            </svg>
+          </span>
           <span class="view-item-name">${QrewUI.escapeHtml(col.label)}</span>
           <span class="view-item-check">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -896,10 +1142,98 @@
       `;
     }).join('');
 
-    menu.querySelectorAll('.view-menu-item').forEach(item => {
+    const itemEls = Array.from(menu.querySelectorAll('.view-menu-item'));
+
+    itemEls.forEach(item => {
+      const colId = item.getAttribute('data-col');
+
+      item.onmousedown = (e) => {
+        if (e.button !== 0 || itemEls.length < 2) return;
+        const startY = e.clientY;
+        const startOrder = [...columnOrder];
+        const startIndex = startOrder.indexOf(colId);
+        if (startIndex === -1) return;
+
+        const firstRect = itemEls[0].getBoundingClientRect();
+        const lastRect = itemEls[itemEls.length - 1].getBoundingClientRect();
+        const selfRect = item.getBoundingClientRect();
+        const step = itemEls.length > 1 ? (itemEls[1].getBoundingClientRect().top - firstRect.top) : selfRect.height;
+        const minDelta = firstRect.top - selfRect.top;
+        const maxDelta = lastRect.bottom - selfRect.bottom;
+
+        let active = false;
+        let currentTargetIndex = startIndex;
+
+        const onMouseMove = (moveEv) => {
+          const rawDelta = moveEv.clientY - startY;
+          if (!active && Math.abs(rawDelta) >= 4) {
+            active = true;
+            menu.classList.add('is-reordering');
+            item.classList.add('is-pointer-dragging');
+            document.body.classList.add('is-reordering-view-cols');
+          }
+          if (!active) return;
+
+          const clampedDelta = Math.max(minDelta, Math.min(maxDelta, rawDelta));
+          const nextTargetIndex = Math.max(
+            0,
+            Math.min(startOrder.length - 1, Math.round(startIndex + clampedDelta / (step || 1)))
+          );
+
+          item.style.transform = `translateY(${clampedDelta}px) scale(1.015)`;
+
+          itemEls.forEach((otherEl, idx) => {
+            if (otherEl === item) return;
+            let shiftY = 0;
+            if (startIndex < nextTargetIndex && idx > startIndex && idx <= nextTargetIndex) {
+              shiftY = -step;
+            } else if (startIndex > nextTargetIndex && idx >= nextTargetIndex && idx < startIndex) {
+              shiftY = step;
+            }
+            otherEl.style.transform = shiftY ? `translateY(${shiftY}px)` : '';
+          });
+
+          if (nextTargetIndex !== currentTargetIndex) {
+            currentTargetIndex = nextTargetIndex;
+            const nextOrder = [...startOrder];
+            nextOrder.splice(startIndex, 1);
+            nextOrder.splice(nextTargetIndex, 0, colId);
+            columnOrder = nextOrder;
+            if (typeof rebuildTableStructure === 'function') {
+              rebuildTableStructure();
+            }
+          }
+        };
+
+        const onMouseUp = () => {
+          document.removeEventListener('mousemove', onMouseMove);
+          document.removeEventListener('mouseup', onMouseUp);
+          document.body.classList.remove('is-reordering-view-cols');
+
+          if (active) {
+            justDraggedViewCol = true;
+            setTimeout(() => { justDraggedViewCol = false; }, 120);
+            menu.classList.remove('is-reordering');
+            item.classList.remove('is-pointer-dragging');
+            itemEls.forEach(el => { el.style.transform = ''; });
+            const finalOrder = [...startOrder];
+            finalOrder.splice(startIndex, 1);
+            finalOrder.splice(currentTargetIndex, 0, colId);
+            columnOrder = finalOrder;
+            renderViewMenu();
+            if (typeof rebuildTableStructure === 'function') {
+              rebuildTableStructure();
+            }
+          }
+        };
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+      };
+
       item.onclick = (e) => {
         e.stopPropagation();
-        const colId = item.getAttribute('data-col');
+        if (justDraggedViewCol) return;
         const visibleCount = Object.values(columnVisibility).filter(Boolean).length;
         if (columnVisibility[colId] && visibleCount <= 1) {
           QrewUI.showToast('At least one column must be visible', 'warning');
@@ -932,12 +1266,18 @@
       }
     };
 
-    document.addEventListener('click', (e) => {
-      if (!menu.contains(e.target) && !btn.contains(e.target)) {
-        menu.classList.remove('is-open');
-        btn.classList.remove('is-active');
-      }
-    });
+    if (!document._uiViewOutsideClickBound) {
+      document._uiViewOutsideClickBound = true;
+      document.addEventListener('click', (e) => {
+        if (justDraggedViewCol) return;
+        const activeMenu = document.getElementById('ui-view-menu');
+        const activeBtn = document.getElementById('btn-view-toggle');
+        if (activeMenu && activeBtn && !activeMenu.contains(e.target) && !activeBtn.contains(e.target)) {
+          activeMenu.classList.remove('is-open');
+          activeBtn.classList.remove('is-active');
+        }
+      });
+    }
   };
 
   // Switch between Active and Archived Records
@@ -1092,6 +1432,8 @@
         Object.keys(activeCellFilters).forEach(k => activeCellFilters[k] = null);
         Object.keys(columnFilters).forEach(k => columnFilters[k] = '');
         Object.keys(emptyFilters).forEach(k => emptyFilters[k] = false);
+        Object.keys(openHeaderSearch).forEach(k => openHeaderSearch[k] = false);
+        closeColFilterMenu();
         searchQuery = '';
         const searchInput = document.getElementById('expense-table-search');
         if (searchInput) searchInput.value = '';
@@ -1122,10 +1464,11 @@
     }
 
     if (list.length === 0) {
+      const visibleColCount = columnOrder.filter(col => columnVisibility[col] !== false).length || 1;
       if (currentTab === 'archived' && !hasAnyFilter) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="7" style="text-align:center;padding:48px 20px;">
+            <td colspan="${visibleColCount}" style="text-align:center;padding:48px 20px;">
               <div style="font-size:26px;margin-bottom:8px;">📦</div>
               <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No archived records</div>
               <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Records archived from the Active tab will appear here. You can unarchive them anytime.</div>
@@ -1142,7 +1485,7 @@
 
       tbody.innerHTML = `
         <tr>
-          <td colspan="7" style="text-align:center;padding:48px 20px;">
+          <td colspan="${visibleColCount}" style="text-align:center;padding:48px 20px;">
             <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No matching records found</div>
             <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Try clearing cell filters or search queries</div>
             <button class="btn btn-secondary btn-sm" id="btn-clear-search-empty">Reset All Filters</button>
@@ -1155,6 +1498,8 @@
           Object.keys(activeCellFilters).forEach(k => activeCellFilters[k] = null);
           Object.keys(columnFilters).forEach(k => columnFilters[k] = '');
           Object.keys(emptyFilters).forEach(k => emptyFilters[k] = false);
+          Object.keys(openHeaderSearch).forEach(k => openHeaderSearch[k] = false);
+          closeColFilterMenu();
           searchQuery = '';
           const searchInput = document.getElementById('expense-table-search');
           if (searchInput) searchInput.value = '';
@@ -1186,45 +1531,50 @@
       const dateHighlight = highlightMatch(item.date, [columnFilters.date, searchQuery]);
       const fileHighlight = highlightMatch(item.file, [columnFilters.file, searchQuery]);
 
-      return `
-        <tr data-id="${item.id}">
-          <!-- Record ID -->
-          <td class="record-id-cell filterable-cell ${isRecordIdActive ? 'cell-filter-active' : ''}" data-col="recordId" data-val="${QrewUI.escapeHtml(item.recordId || '')}" title="Click to filter by ${QrewUI.escapeHtml(item.recordId || '')}">
-            <span class="record-id-badge">${recordIdHighlight}</span>
-          </td>
-
-          <!-- Spent By -->
-          <td class="filterable-cell ${isSpentByActive ? 'cell-filter-active' : ''}" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.spentBy)}">
-            <span class="cell-text-interactive" data-action="details" data-type="Member" data-key="${QrewUI.escapeHtml(item.spentBy)}" title="Click to view details modal">
-              ${spentByHighlight}
-            </span>
-          </td>
-
-          <!-- Category -->
-          <td class="filterable-cell ${isCategoryActive ? 'cell-filter-active' : ''}" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.category)}">
-            <span class="cell-text-interactive category-badge" data-action="details" data-type="Category" data-key="${QrewUI.escapeHtml(item.category)}" title="Click to view details modal">
-              ${categoryHighlight}
-            </span>
-          </td>
-
-          <!-- Amount -->
-          <td class="filterable-cell ${isAmountActive ? 'cell-filter-active' : ''}" data-col="amount" data-val="${QrewUI.escapeHtml(item.amount)}" style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);" title="Click to filter by ${QrewUI.escapeHtml(item.amount)}">
-            ${amountHighlight}
-          </td>
-
-          <!-- Date -->
-          <td class="filterable-cell ${isDateActive ? 'cell-filter-active' : ''}" data-col="date" data-val="${QrewUI.escapeHtml(item.date)}" style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;" title="Click to filter by ${QrewUI.escapeHtml(item.date)}">
-            ${dateHighlight}
-          </td>
-
-          <!-- File / Project -->
-          <td class="filterable-cell ${isFileActive ? 'cell-filter-active' : ''}" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.file)}">
-            <span class="cell-text-interactive file-badge" data-action="details" data-type="File" data-key="${QrewUI.escapeHtml(item.file)}" title="Click to view details modal">
-              ${fileHighlight}
-            </span>
-          </td>
-
-          <!-- Edit / Archive / Unarchive Actions -->
+      const buildCellHtml = (colId) => {
+        if (colId === 'recordId') {
+          return `
+            <td class="record-id-cell filterable-cell ${isRecordIdActive ? 'cell-filter-active' : ''}" data-col="recordId" data-val="${QrewUI.escapeHtml(item.recordId || '')}" title="Click to filter by ${QrewUI.escapeHtml(item.recordId || '')}">
+              <span class="record-id-badge">${recordIdHighlight}</span>
+            </td>
+          `;
+        }
+        if (colId === 'spentBy') {
+          return `
+            <td class="filterable-cell ${isSpentByActive ? 'cell-filter-active' : ''}" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.spentBy)}">
+              <span class="cell-text-interactive" data-action="details" data-type="Member" data-key="${QrewUI.escapeHtml(item.spentBy)}" title="Click to view details modal">${spentByHighlight}</span>
+            </td>
+          `;
+        }
+        if (colId === 'category') {
+          return `
+            <td class="filterable-cell ${isCategoryActive ? 'cell-filter-active' : ''}" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.category)}">
+              <span class="cell-text-interactive category-badge" data-action="details" data-type="Category" data-key="${QrewUI.escapeHtml(item.category)}" title="Click to view details modal">${categoryHighlight}</span>
+            </td>
+          `;
+        }
+        if (colId === 'amount') {
+          return `
+            <td class="filterable-cell ${isAmountActive ? 'cell-filter-active' : ''}" data-col="amount" data-val="${QrewUI.escapeHtml(item.amount)}" style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);" title="Click to filter by ${QrewUI.escapeHtml(item.amount)}">
+              ${amountHighlight}
+            </td>
+          `;
+        }
+        if (colId === 'date') {
+          return `
+            <td class="filterable-cell ${isDateActive ? 'cell-filter-active' : ''}" data-col="date" data-val="${QrewUI.escapeHtml(item.date)}" style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;" title="Click to filter by ${QrewUI.escapeHtml(item.date)}">
+              ${dateHighlight}
+            </td>
+          `;
+        }
+        if (colId === 'file') {
+          return `
+            <td class="filterable-cell ${isFileActive ? 'cell-filter-active' : ''}" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.file)}">
+              <span class="cell-text-interactive file-badge" data-action="details" data-type="File" data-key="${QrewUI.escapeHtml(item.file)}" title="Click to view details modal">${fileHighlight}</span>
+            </td>
+          `;
+        }
+        return `
           <td data-col="actions">
             <div class="ui-table-actions">
               <button class="btn-action-pill edit-btn" data-action="edit" data-id="${item.id}" title="Edit expense record">
@@ -1244,9 +1594,17 @@
               `}
             </div>
           </td>
+        `;
+      };
+
+      return `
+        <tr data-id="${item.id}">
+          ${columnOrder.map(buildCellHtml).join('')}
         </tr>
       `;
     }).join('');
+
+    syncTableLayoutWidths();
 
     // Attach Cell Click Event (Cell Area vs Text Link)
     tbody.querySelectorAll('td.filterable-cell').forEach(td => {
@@ -1276,6 +1634,7 @@
           // Toggle off this filter
           activeCellFilters[col] = null;
           columnFilters[col] = '';
+          openHeaderSearch[col] = false;
           if (input) input.value = '';
           if (container) {
             container.classList.remove('is-open', 'has-active-filter');
@@ -1285,6 +1644,7 @@
           // Toggle on: set filter & push text to header search bar!
           activeCellFilters[col] = val;
           columnFilters[col] = val;
+          openHeaderSearch[col] = true;
           if (input) input.value = val;
           if (container) {
             container.classList.add('is-open', 'has-active-filter');
@@ -1294,7 +1654,7 @@
 
         const group = container ? container.closest('.th-tools-group') : null;
         if (group) {
-          group.classList.toggle('has-open-search', Boolean(columnFilters[col]));
+          group.classList.toggle('has-open-search', Boolean(openHeaderSearch[col] || columnFilters[col]));
         }
 
         renderTableRows();
@@ -1327,7 +1687,7 @@
     });
   };
 
-  // MS Excel Column Resizing Handler (Independent Column Resizing)
+  // MS Excel Column Resizing Handler (Independent Column Resizing + Action Auto-Expand)
   const setupExcelColumnResizing = () => {
     const table = document.getElementById('expense-data-table');
     if (!table) return;
@@ -1354,25 +1714,8 @@
       actions: 105
     };
 
-    // Helper to lock current widths of all columns so other columns never flex or shrink
-    const lockAllColumnWidths = () => {
-      let totalWidth = 0;
-      headers.forEach(h => {
-        const col = h.getAttribute('data-col');
-        if (columnVisibility[col] === false) return;
-        const w = savedColumnWidths[col] || Math.round(h.getBoundingClientRect().width) || defaultWidths[col] || 150;
-        h.style.width = `${w}px`;
-        h.style.minWidth = `${w}px`;
-        h.style.maxWidth = `${w}px`;
-        totalWidth += w;
-      });
-      table.style.width = `${totalWidth}px`;
-      table.style.minWidth = '0';
-    };
-
-    // Lock widths once layout is rendered
     requestAnimationFrame(() => {
-      lockAllColumnWidths();
+      syncTableLayoutWidths();
     });
 
     headers.forEach((th) => {
@@ -1382,18 +1725,17 @@
 
       let startX = 0;
       let startWidth = 0;
-      let startTableWidth = 0;
 
       const onMouseDown = (e) => {
         e.preventDefault();
         e.stopPropagation();
 
-        // Ensure all columns have their exact current pixel widths locked
-        lockAllColumnWidths();
+        syncTableLayoutWidths();
 
         startX = e.pageX;
-        startWidth = Math.round(th.getBoundingClientRect().width);
-        startTableWidth = Math.round(table.getBoundingClientRect().width);
+        startWidth = col === 'actions'
+          ? Math.round(th.getBoundingClientRect().width)
+          : (savedColumnWidths[col] || Math.round(th.getBoundingClientRect().width));
 
         resizer.classList.add('resizing');
         document.body.classList.add('is-resizing-col');
@@ -1402,16 +1744,8 @@
           const diff = moveEvent.pageX - startX;
           const minW = minWidths[col] || 85;
           const newWidth = Math.max(minW, startWidth + diff);
-          const delta = newWidth - startWidth;
-
-          // Update ONLY this column's width constraints
           savedColumnWidths[col] = newWidth;
-          th.style.width = `${newWidth}px`;
-          th.style.minWidth = `${newWidth}px`;
-          th.style.maxWidth = `${newWidth}px`;
-
-          // Adjust total table width by the exact delta so other columns never change size
-          table.style.width = `${startTableWidth + delta}px`;
+          syncTableLayoutWidths();
         };
 
         const onMouseUp = () => {
@@ -1433,16 +1767,8 @@
         e.stopPropagation();
 
         const defW = defaultWidths[col] || 150;
-        const curW = Math.round(th.getBoundingClientRect().width);
-        const delta = defW - curW;
-
         savedColumnWidths[col] = defW;
-        th.style.width = `${defW}px`;
-        th.style.minWidth = `${defW}px`;
-        th.style.maxWidth = `${defW}px`;
-
-        const curTableW = Math.round(table.getBoundingClientRect().width);
-        table.style.width = `${curTableW + delta}px`;
+        syncTableLayoutWidths();
       });
     });
   };
@@ -1587,13 +1913,51 @@
     }
   };
 
+  const buildTheadRowHtml = () => {
+    return columnOrder.map(colId => {
+      const colDef = TABLE_COLUMNS.find(c => c.id === colId);
+      const label = colDef ? colDef.label : colId;
+      const w = savedColumnWidths[colId] || 150;
+      if (colId === 'actions') {
+        return `
+          <th class="resizable-th" data-col="actions" style="width: ${w}px;">
+            <div class="th-header-inner">
+              <span class="th-title-text">${QrewUI.escapeHtml(label)}</span>
+            </div>
+            <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+          </th>
+        `;
+      }
+      return `
+        <th class="resizable-th ${w < 175 ? 'is-narrow-col' : ''}" data-col="${colId}" style="width: ${w}px;">
+          <div class="th-header-inner">
+            <span class="th-title-text">${QrewUI.escapeHtml(label)}</span>
+            ${renderThTools(colId, label)}
+          </div>
+          <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
+        </th>
+      `;
+    }).join('');
+  };
+
+  const rebuildTableStructure = () => {
+    const theadRow = document.querySelector('#expense-data-table thead tr');
+    if (!theadRow) return;
+    theadRow.innerHTML = buildTheadRowHtml();
+    renderTableRows();
+    setupExcelColumnResizing();
+    setupHeaderActions();
+    updateSortUi();
+    applyColumnVisibility();
+  };
+
   const renderTablePage = () => {
     Qrew.dom.mainContent.innerHTML = `
       <div class="ui-table-container">
         <!-- Top Toolbar: Left (Active Clients / Archived Segmented Capsule, Search Input, Stats Badge), Right (Sort By, View Columns) -->
         <div class="ui-table-toolbar">
           <div class="ui-toolbar-left">
-            <!-- Segmented Control matching user's Image 1 & 2 -->
+            <!-- Segmented Control -->
             <div class="ui-segmented-control" role="tablist">
               <button class="segmented-control-btn ${currentTab === 'active' ? 'active' : ''}" data-tab="active" id="tab-btn-active" title="View Active Clients">
                 <span>Active Clients</span>
@@ -1627,7 +1991,7 @@
             <div class="ui-sort-dropdown-wrap">
               <span class="sort-by-label">Sort by:</span>
               <button class="btn-sort-toggle" id="btn-sort-toggle" aria-expanded="false" title="Sort records">
-                <span id="current-sort-label">${sortConfig ? QrewUI.escapeHtml(sortConfig.label) : 'Date (Newest)'}</span>
+                <span id="current-sort-label">${sortConfig ? QrewUI.escapeHtml(sortConfig.label) : 'File ID (Asc) (default)'}</span>
                 <svg class="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="6 9 12 15 18 9"/>
                 </svg>
@@ -1661,67 +2025,7 @@
           <table class="ui-data-table" id="expense-data-table">
             <thead>
               <tr>
-                <!-- Record ID Column -->
-                <th class="resizable-th" data-col="recordId" style="width: 145px;">
-                  <div class="th-header-inner">
-                    <span class="th-title-text">Record ID</span>
-                    ${renderThTools('recordId', 'Record ID')}
-                  </div>
-                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                </th>
-
-                <!-- Spent By Column -->
-                <th class="resizable-th" data-col="spentBy" style="width: 220px;">
-                  <div class="th-header-inner">
-                    <span class="th-title-text">Spent By</span>
-                    ${renderThTools('spentBy', 'Spent By')}
-                  </div>
-                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                </th>
-
-                <!-- Category Column -->
-                <th class="resizable-th" data-col="category" style="width: 180px;">
-                  <div class="th-header-inner">
-                    <span class="th-title-text">Category</span>
-                    ${renderThTools('category', 'Category')}
-                  </div>
-                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                </th>
-
-                <!-- Amount Column -->
-                <th class="resizable-th" data-col="amount" style="width: 145px;">
-                  <div class="th-header-inner">
-                    <span class="th-title-text">Amount</span>
-                    ${renderThTools('amount', 'Amount')}
-                  </div>
-                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                </th>
-
-                <!-- Date Column -->
-                <th class="resizable-th" data-col="date" style="width: 160px;">
-                  <div class="th-header-inner">
-                    <span class="th-title-text">Date</span>
-                    ${renderThTools('date', 'Date')}
-                  </div>
-                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                </th>
-
-                <!-- File / Project Column -->
-                <th class="resizable-th" data-col="file" style="width: 195px;">
-                  <div class="th-header-inner">
-                    <span class="th-title-text">File / Project</span>
-                    ${renderThTools('file', 'File / Project')}
-                  </div>
-                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                </th>
-
-                <!-- Actions Column -->
-                <th class="resizable-th" data-col="actions" style="width: 170px;">
-                  <div class="th-header-inner">
-                    <span class="th-title-text">Action</span>
-                  </div>
-                  <div class="col-resizer" title="Drag to resize column (double-click to reset)"></div>
-                </th>
+                ${buildTheadRowHtml()}
               </tr>
             </thead>
             <tbody id="expense-table-body">
@@ -1747,11 +2051,20 @@
     if (activeTabBtn) activeTabBtn.onclick = () => switchTab('active');
     if (archivedTabBtn) archivedTabBtn.onclick = () => switchTab('archived');
 
+    const tableWrapper = document.querySelector('.ui-data-table-wrapper');
+    if (tableWrapper && typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        syncTableLayoutWidths();
+      });
+      ro.observe(tableWrapper);
+    }
+
     renderTableRows();
     setupExcelColumnResizing();
     setupHeaderActions();
     setupSortByDropdown();
     setupViewDropdown();
+    updateSortUi();
     applyColumnVisibility();
   };
 

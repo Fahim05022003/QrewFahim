@@ -447,6 +447,7 @@
   padding: 6px;
   box-shadow: 0 12px 30px -4px rgba(0, 0, 0, 0.6), 0 4px 10px -2px rgba(0, 0, 0, 0.4);
   z-index: 1000;
+  user-select: none;
   animation: fadeIn 0.12s ease-out;
 }
 
@@ -461,6 +462,8 @@
 }
 
 .view-menu-item {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -472,6 +475,10 @@
   cursor: pointer;
   user-select: none;
   transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ui-view-menu.is-reordering .view-menu-item:not(.is-pointer-dragging) {
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.12s ease, color 0.12s ease;
 }
 
 .view-menu-item:hover {
@@ -493,6 +500,49 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.view-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  opacity: 0.55;
+  margin-right: 8px;
+  cursor: grab;
+  flex-shrink: 0;
+  transition: opacity 0.12s ease;
+}
+
+.view-menu-item:hover .view-drag-handle {
+  opacity: 0.95;
+}
+
+.view-menu-item.is-pointer-dragging {
+  z-index: 20;
+  transition: none !important;
+  cursor: grabbing !important;
+  background-color: #2B2B30 !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--color-accent, #9E5334);
+}
+
+[data-theme="light"] .view-menu-item.is-pointer-dragging {
+  background-color: #FFFFFF !important;
+  color: #1F1D1A !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--color-accent, #9E5334);
+}
+
+.view-menu-item.is-pointer-dragging .view-drag-handle {
+  cursor: grabbing;
+  opacity: 1;
+  color: var(--color-accent, #9E5334);
+}
+
+body.is-reordering-view-cols,
+body.is-reordering-view-cols * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
 
 .view-item-check {
@@ -553,6 +603,7 @@
   border-bottom: 1.5px solid var(--color-border);
   white-space: nowrap;
   position: relative;
+  overflow: hidden;
   user-select: none;
   box-sizing: border-box;
 }
@@ -564,6 +615,15 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
+}
+
+.ui-data-table th[data-col="actions"].is-actions-expanded .th-header-inner {
+  justify-content: flex-end;
+  padding-right: 4px;
+}
+
+.ui-data-table th[data-col="actions"].is-actions-expanded .th-title-text {
+  text-align: right;
 }
 
 .th-title-text {
@@ -711,16 +771,15 @@ body.is-resizing-col * {
 
 /* Interactive Text link (Opens Details Modal on Click) */
 .cell-text-interactive {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: inline-block;
+  vertical-align: middle;
   padding: 3px 6px;
   border-radius: var(--radius-xs);
   cursor: pointer;
   font-weight: 600;
   color: var(--color-text-primary);
   transition: color var(--transition-fast), background-color var(--transition-fast);
-  max-width: calc(100% - 30px);
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -769,8 +828,9 @@ body.is-resizing-col * {
   z-index: 6;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding-left: 4px;
+  gap: 2px;
+  padding: 2px 3px;
+  max-width: calc(100% - 14px);
   background-color: var(--color-surface);
   box-shadow: -8px 0 8px -2px var(--color-surface);
   border-radius: var(--radius-xs, 4px);
@@ -780,12 +840,26 @@ body.is-resizing-col * {
   transition: opacity var(--transition-fast), visibility var(--transition-fast);
 }
 
+.th-tools-group.has-open-search {
+  left: 6px;
+  right: 10px;
+  max-width: calc(100% - 16px);
+  justify-content: flex-end;
+  box-shadow: none;
+  z-index: 8;
+}
+
 .resizable-th:hover .th-tools-group,
 .th-tools-group:focus-within,
 .th-tools-group.has-open-search {
   opacity: 1 !important;
   visibility: visible !important;
-  pointer-events: auto;
+  pointer-events: auto !important;
+}
+
+.resizable-th.is-narrow-col .th-tools-group.has-open-search .th-empty-btn,
+.resizable-th.is-narrow-col .th-tools-group.has-open-search .th-sort-btn {
+  display: none;
 }
 
 .th-tool-btn {
@@ -836,11 +910,21 @@ body.is-resizing-col * {
   flex-shrink: 0;
 }
 
+.th-search-container.is-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 145px;
+  justify-content: flex-end;
+}
+
 .th-search-input-wrap {
   display: none;
   align-items: center;
   position: relative;
   margin-left: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 118px;
   animation: fadeIn 0.15s ease-out;
 }
 
@@ -849,24 +933,25 @@ body.is-resizing-col * {
 }
 
 .th-search-input {
-  width: 72px;
+  width: 100%;
+  min-width: 0;
   height: 22px;
   padding: 2px 18px 2px 6px;
   font-size: 11px;
   font-family: inherit;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xs, 4px);
-  background: var(--color-surface);
+  background: var(--color-surface-white);
   color: var(--color-text-primary);
   outline: none;
-  transition: all var(--transition-fast);
+  box-sizing: border-box;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
 .th-search-input:focus {
   border-color: var(--color-accent);
   background: var(--color-surface-white);
   box-shadow: 0 0 0 2px var(--color-accent-subtle, rgba(158, 83, 52, 0.15));
-  width: 84px;
 }
 
 .th-search-clear-btn {
@@ -983,6 +1068,39 @@ body.is-resizing-col * {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.ui-data-table td[data-col="actions"].is-actions-expanded .ui-table-actions {
+  justify-content: flex-end;
+}
+
+/* Column Search Filter Item Menu (Spent By, Category, File / Project) */
+.ui-col-filter-menu {
+  max-height: 280px;
+}
+
+.col-filter-menu-header {
+  font-size: 11px;
+  font-weight: 700;
+  color: #94A3B8;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 5px 10px 6px;
+}
+
+[data-theme="light"] .col-filter-menu-header {
+  color: var(--color-text-muted);
+}
+
+.col-filter-menu-empty {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: #8C8C92;
+  text-align: center;
+}
+
+[data-theme="light"] .col-filter-menu-empty {
+  color: var(--color-text-muted);
 }
 
 .btn-action-pill {

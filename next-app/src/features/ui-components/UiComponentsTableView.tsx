@@ -29,12 +29,14 @@ const SORT_OPTIONS: SortOption[] = [
   { id: "amount-desc", col: "amount", dir: "desc", label: "Amount (Highest)" },
   { id: "file-asc", col: "file", dir: "asc", label: "File / Project (A-Z)" },
   { id: "file-desc", col: "file", dir: "desc", label: "File / Project (Z-A)" },
-  { id: "recordId-asc", col: "recordId", dir: "asc", label: "Record ID (Asc)" },
-  { id: "recordId-desc", col: "recordId", dir: "desc", label: "Record ID (Desc)" },
+  { id: "recordId-asc", col: "recordId", dir: "asc", label: "File ID (Asc) (default)" },
+  { id: "recordId-desc", col: "recordId", dir: "desc", label: "File ID (Desc)" },
 ];
 
+const SEARCH_MENU_COLS = new Set<ColKey>(["spentBy", "category", "file"]);
+
 const TABLE_COLUMNS: Array<{ id: AllColKey; label: string }> = [
-  { id: "recordId", label: "Record ID" },
+  { id: "recordId", label: "File ID" },
   { id: "spentBy", label: "Spent By" },
   { id: "category", label: "Category" },
   { id: "amount", label: "Amount" },
@@ -223,11 +225,12 @@ export function UiComponentsTableView() {
     file: false,
   });
   const [sortConfig, setSortConfig] = useState<{ id: string; col: ColKey; dir: "asc" | "desc"; label: string } | null>({
-    id: "date-desc",
-    col: "date",
-    dir: "desc",
-    label: "Date (Newest)",
+    id: "recordId-asc",
+    col: "recordId",
+    dir: "asc",
+    label: "File ID (Asc) (default)",
   });
+  const [columnOrder, setColumnOrder] = useState<AllColKey[]>(() => TABLE_COLUMNS.map((c) => c.id));
   const [columnVisibility, setColumnVisibility] = useState<Record<AllColKey, boolean>>({
     recordId: true,
     spentBy: true,
@@ -238,32 +241,177 @@ export function UiComponentsTableView() {
     actions: true,
   });
   const [colWidths, setColWidths] = useState<Record<AllColKey, number>>({ ...DEFAULT_WIDTHS });
+  const [wrapperWidth, setWrapperWidth] = useState(0);
   const [resizingCol, setResizingCol] = useState<AllColKey | null>(null);
 
-  // Dropdown / Modal states
+  // Dropdown / Drag / Modal states
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [pointerDrag, setPointerDrag] = useState<{
+    startOrder: AllColKey[];
+    draggedCol: AllColKey;
+    startIndex: number;
+    targetIndex: number;
+    deltaY: number;
+    step: number;
+  } | null>(null);
   const [sortMenuState, setSortMenuState] = useState<{
     open: boolean;
     focusCol: ColKey | null;
     anchorKey: string | null;
     style: React.CSSProperties;
   }>({ open: false, focusCol: null, anchorKey: null, style: {} });
+  const [colFilterMenuState, setColFilterMenuState] = useState<{
+    open: boolean;
+    col: ColKey | null;
+    style: React.CSSProperties;
+  }>({ open: false, col: null, style: {} });
   const [detailsModalData, setDetailsModalData] = useState<DetailsModalEntry | null>(null);
 
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const viewWrapRef = useRef<HTMLDivElement | null>(null);
+  const viewMenuRef = useRef<HTMLDivElement | null>(null);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
+  const colFilterMenuRef = useRef<HTMLDivElement | null>(null);
+  const justDraggedRef = useRef(false);
   const headerSearchInputRefs = useRef<Partial<Record<ColKey, HTMLInputElement | null>>>({});
 
+  const orderedColumns = useMemo(() => {
+    return columnOrder
+      .map((id) => TABLE_COLUMNS.find((c) => c.id === id))
+      .filter((c): c is { id: AllColKey; label: string } => Boolean(c));
+  }, [columnOrder]);
+
+  const menuColumns = useMemo(() => {
+    const order = pointerDrag ? pointerDrag.startOrder : columnOrder;
+    return order
+      .map((id) => TABLE_COLUMNS.find((c) => c.id === id))
+      .filter((c): c is { id: AllColKey; label: string } => Boolean(c));
+  }, [pointerDrag, columnOrder]);
+
+  const handleViewItemMouseDown = (e: React.MouseEvent<HTMLDivElement>, colId: AllColKey) => {
+    if (e.button !== 0) return;
+    const menuEl = viewMenuRef.current;
+    if (!menuEl) return;
+
+    const itemEls = Array.from(menuEl.querySelectorAll<HTMLElement>(".view-menu-item"));
+    if (itemEls.length < 2) return;
+
+    const startY = e.clientY;
+    const startOrder = [...columnOrder];
+    const startIndex = startOrder.indexOf(colId);
+    if (startIndex === -1) return;
+
+    const firstRect = itemEls[0].getBoundingClientRect();
+    const lastRect = itemEls[itemEls.length - 1].getBoundingClientRect();
+    const selfRect = e.currentTarget.getBoundingClientRect();
+    const step = itemEls.length > 1 ? itemEls[1].getBoundingClientRect().top - firstRect.top : selfRect.height;
+    const minDelta = firstRect.top - selfRect.top;
+    const maxDelta = lastRect.bottom - selfRect.bottom;
+
+    let active = false;
+    let currentTargetIndex = startIndex;
+
+    const onMouseMove = (moveEv: MouseEvent) => {
+      const rawDelta = moveEv.clientY - startY;
+      if (!active && Math.abs(rawDelta) >= 4) {
+        active = true;
+        document.body.classList.add("is-reordering-view-cols");
+      }
+      if (!active) return;
+
+      const clampedDelta = Math.max(minDelta, Math.min(maxDelta, rawDelta));
+      const nextTargetIndex = Math.max(
+        0,
+        Math.min(startOrder.length - 1, Math.round(startIndex + clampedDelta / (step || 1)))
+      );
+
+      setPointerDrag({
+        startOrder,
+        draggedCol: colId,
+        startIndex,
+        targetIndex: nextTargetIndex,
+        deltaY: clampedDelta,
+        step,
+      });
+
+      if (nextTargetIndex !== currentTargetIndex) {
+        currentTargetIndex = nextTargetIndex;
+        const nextOrder = [...startOrder];
+        nextOrder.splice(startIndex, 1);
+        nextOrder.splice(nextTargetIndex, 0, colId);
+        setColumnOrder(nextOrder);
+      }
+    };
+
+    const onMouseUp = () => {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("mouseup", onMouseUp);
+      document.body.classList.remove("is-reordering-view-cols");
+
+      if (active) {
+        justDraggedRef.current = true;
+        setTimeout(() => {
+          justDraggedRef.current = false;
+        }, 120);
+        const finalOrder = [...startOrder];
+        finalOrder.splice(startIndex, 1);
+        finalOrder.splice(currentTargetIndex, 0, colId);
+        setColumnOrder(finalOrder);
+        setPointerDrag(null);
+      }
+    };
+
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("mouseup", onMouseUp);
+  };
+
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      if (wrapperRef.current) {
+        setWrapperWidth(wrapperRef.current.clientWidth);
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  const otherVisibleWidthSum = useMemo(() => {
+    return orderedColumns.reduce((sum, col) => {
+      if (col.id === "actions" || !columnVisibility[col.id]) return sum;
+      return sum + colWidths[col.id];
+    }, 0);
+  }, [orderedColumns, columnVisibility, colWidths]);
+
+  const effectiveActionsWidth = useMemo(() => {
+    if (!columnVisibility.actions) return 0;
+    if (wrapperWidth > 0) {
+      return Math.max(colWidths.actions, wrapperWidth - otherVisibleWidthSum);
+    }
+    return colWidths.actions;
+  }, [columnVisibility.actions, wrapperWidth, otherVisibleWidthSum, colWidths.actions]);
+
+  const isActionsExpanded = Boolean(
+    columnVisibility.actions && wrapperWidth > 0 && wrapperWidth - otherVisibleWidthSum > colWidths.actions + 1
+  );
+
   const totalTableWidth = useMemo(() => {
-    return TABLE_COLUMNS.reduce((sum, col) => (columnVisibility[col.id] ? sum + colWidths[col.id] : sum), 0);
-  }, [columnVisibility, colWidths]);
+    return otherVisibleWidthSum + effectiveActionsWidth;
+  }, [otherVisibleWidthSum, effectiveActionsWidth]);
 
   // Close menus & empty header search boxes on outside click / scroll / resize / Escape
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (viewWrapRef.current && !viewWrapRef.current.contains(target)) {
+      if (viewWrapRef.current && !viewWrapRef.current.contains(target) && !justDraggedRef.current) {
         setViewMenuOpen(false);
       }
       if (sortMenuState.open) {
@@ -273,6 +421,15 @@ export function UiComponentsTableView() {
           setSortMenuState((prev) => ({ ...prev, open: false, anchorKey: null }));
         }
       }
+      if (colFilterMenuState.open) {
+        const insideColFilterMenu = colFilterMenuRef.current?.contains(target);
+        const insideSearchContainer = colFilterMenuState.col
+          ? target.closest(`.th-search-container[data-col="${colFilterMenuState.col}"]`)
+          : null;
+        if (!insideColFilterMenu && !insideSearchContainer) {
+          setColFilterMenuState((prev) => ({ ...prev, open: false, col: null }));
+        }
+      }
       if (tableRef.current) {
         setOpenHeaderSearch((prev) => {
           let changed = false;
@@ -280,7 +437,9 @@ export function UiComponentsTableView() {
           (Object.keys(prev) as ColKey[]).forEach((col) => {
             if (prev[col] && !columnFilters[col]?.trim()) {
               const container = tableRef.current?.querySelector(`.th-search-container[data-col="${col}"]`);
-              if (!container || !container.contains(target)) {
+              const insideFilterMenu =
+                colFilterMenuState.open && colFilterMenuState.col === col && colFilterMenuRef.current?.contains(target);
+              if ((!container || !container.contains(target)) && !insideFilterMenu) {
                 next[col] = false;
                 changed = true;
               }
@@ -293,6 +452,7 @@ export function UiComponentsTableView() {
 
     const onScrollOrResize = () => {
       setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
+      setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -300,6 +460,7 @@ export function UiComponentsTableView() {
         setDetailsModalData(null);
         setViewMenuOpen(false);
         setSortMenuState((prev) => ({ ...prev, open: false, anchorKey: null }));
+        setColFilterMenuState((prev) => ({ ...prev, open: false, col: null }));
       }
     };
 
@@ -314,7 +475,43 @@ export function UiComponentsTableView() {
       window.removeEventListener("resize", onScrollOrResize);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [columnFilters, sortMenuState.open]);
+  }, [columnFilters, sortMenuState.open, colFilterMenuState.open, colFilterMenuState.col]);
+
+  const computeFloatingPosStyle = (anchorEl: HTMLElement, menuWidth: number): React.CSSProperties => {
+    const rect = anchorEl.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const posStyle: React.CSSProperties = {
+      position: "fixed",
+      zIndex: 999999,
+      minWidth: `${menuWidth}px`,
+    };
+
+    if (spaceBelow < 240 && rect.top > spaceBelow) {
+      posStyle.top = "auto";
+      posStyle.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
+    } else {
+      posStyle.top = `${rect.bottom + 6}px`;
+      posStyle.bottom = "auto";
+    }
+
+    if (rect.left + menuWidth > window.innerWidth - 12) {
+      posStyle.left = "auto";
+      posStyle.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
+    } else {
+      posStyle.left = `${Math.max(12, rect.left)}px`;
+      posStyle.right = "auto";
+    }
+    return posStyle;
+  };
+
+  const openColFilterMenu = useCallback((col: ColKey, anchorEl: HTMLElement) => {
+    const thEl = (anchorEl.closest("th") as HTMLElement | null) || anchorEl;
+    const menuWidth = Math.max(195, Math.min(240, Math.round(thEl.getBoundingClientRect().width) + 20));
+    const posStyle = computeFloatingPosStyle(thEl, menuWidth);
+    setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
+    setViewMenuOpen(false);
+    setColFilterMenuState({ open: true, col, style: posStyle });
+  }, []);
 
   const openSortMenu = useCallback(
     (anchorEl: HTMLElement, focusCol: ColKey | null, anchorKey: string) => {
@@ -323,30 +520,8 @@ export function UiComponentsTableView() {
         return;
       }
 
-      const rect = anchorEl.getBoundingClientRect();
-      const menuWidth = 224;
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const posStyle: React.CSSProperties = {
-        position: "fixed",
-        zIndex: 999999,
-      };
-
-      if (spaceBelow < 240 && rect.top > spaceBelow) {
-        posStyle.top = "auto";
-        posStyle.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
-      } else {
-        posStyle.top = `${rect.bottom + 6}px`;
-        posStyle.bottom = "auto";
-      }
-
-      if (rect.left + menuWidth > window.innerWidth - 12) {
-        posStyle.left = "auto";
-        posStyle.right = `${Math.max(12, window.innerWidth - rect.right)}px`;
-      } else {
-        posStyle.left = `${Math.max(12, rect.left)}px`;
-        posStyle.right = "auto";
-      }
-
+      const posStyle = computeFloatingPosStyle(anchorEl, 224);
+      setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
       setSortMenuState({ open: true, focusCol, anchorKey, style: posStyle });
     },
     [sortMenuState.open, sortMenuState.anchorKey]
@@ -445,6 +620,7 @@ export function UiComponentsTableView() {
     setColumnFilters({ recordId: "", spentBy: "", category: "", amount: "", date: "", file: "" });
     setEmptyFilters({ recordId: false, spentBy: false, category: false, amount: false, date: false, file: false });
     setOpenHeaderSearch({ recordId: false, spentBy: false, category: false, amount: false, date: false, file: false });
+    setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
     setSearchQuery("");
   };
 
@@ -453,7 +629,7 @@ export function UiComponentsTableView() {
     e.preventDefault();
     e.stopPropagation();
     const startX = e.pageX;
-    const startWidth = colWidths[col];
+    const startWidth = col === "actions" ? effectiveActionsWidth : colWidths[col];
     setResizingCol(col);
     document.body.classList.add("is-resizing-col");
 
@@ -543,18 +719,35 @@ export function UiComponentsTableView() {
 
   const sortMenuOptions = useMemo(() => {
     if (!sortMenuState.focusCol) {
-      return [...SORT_OPTIONS, { isDivider: true, id: "div1", col: null, dir: null, label: "" }, { id: "clear", col: null, dir: null, label: "Clear Sorting (Default)" }];
+      return [...SORT_OPTIONS];
     }
     const colOpts = SORT_OPTIONS.filter((o) => o.col === sortMenuState.focusCol);
     const otherOpts = SORT_OPTIONS.filter((o) => o.col !== sortMenuState.focusCol);
     return [
       ...colOpts,
       { isDivider: true, id: "div1", col: null, dir: null, label: "" },
-      { id: "clear", col: null, dir: null, label: "Clear Sorting (Default)" },
-      { isDivider: true, id: "div2", col: null, dir: null, label: "" },
       ...otherOpts,
     ];
   }, [sortMenuState.focusCol]);
+
+  const colFilterMenuItems = useMemo(() => {
+    const col = colFilterMenuState.col;
+    if (!col) return [];
+    const seen = new Set<string>();
+    expenses.forEach((item) => {
+      if (currentTab === "active" && item.archived) return;
+      if (currentTab === "archived" && !item.archived) return;
+      const val = String(item[col] || "").trim();
+      if (!val || val === "-") return;
+      seen.add(val);
+    });
+    const rawQuery = (columnFilters[col] || "").trim();
+    const isExactActive = activeCellFilters[col] && rawQuery === activeCellFilters[col];
+    const filterQ = isExactActive ? "" : rawQuery.toLowerCase();
+    return Array.from(seen)
+      .filter((v) => !filterQ || v.toLowerCase().includes(filterQ))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+  }, [colFilterMenuState.col, expenses, currentTab, columnFilters, activeCellFilters]);
 
   const totalCount = currentTab === "active" ? activeCount : archivedCount;
   const tabName = currentTab === "active" ? "active" : "archived";
@@ -566,11 +759,12 @@ export function UiComponentsTableView() {
     const isSortActive = Boolean(sortConfig && sortConfig.col === colKey);
     const isOpenSearch = openHeaderSearch[colKey] || isSearchActive;
     const width = colWidths[colKey];
+    const isNarrowCol = width < 175;
 
     return (
       <th
         key={colKey}
-        className="resizable-th"
+        className={`resizable-th${isNarrowCol ? " is-narrow-col" : ""}`}
         data-col={colKey}
         style={{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }}
       >
@@ -587,7 +781,7 @@ export function UiComponentsTableView() {
             {label}
           </span>
 
-          <div className={`th-tools-group${isSearchActive ? " has-open-search" : ""}`}>
+          <div className={`th-tools-group${isOpenSearch ? " has-open-search" : ""}`}>
             <div
               className={`th-search-container${isSearchActive ? " has-active-filter" : ""}${isOpenSearch ? " is-open" : ""}`}
               data-col={colKey}
@@ -601,8 +795,14 @@ export function UiComponentsTableView() {
                   e.stopPropagation();
                   if (isOpenSearch && !columnFilters[colKey].trim()) {
                     setOpenHeaderSearch((prev) => ({ ...prev, [colKey]: false }));
+                    if (colFilterMenuState.open && colFilterMenuState.col === colKey) {
+                      setColFilterMenuState((prev) => ({ ...prev, open: false, col: null }));
+                    }
                   } else {
                     setOpenHeaderSearch((prev) => ({ ...prev, [colKey]: true }));
+                    if (SEARCH_MENU_COLS.has(colKey)) {
+                      openColFilterMenu(colKey, e.currentTarget);
+                    }
                     setTimeout(() => headerSearchInputRefs.current[colKey]?.focus(), 50);
                   }
                 }}
@@ -623,11 +823,24 @@ export function UiComponentsTableView() {
                   data-col={colKey}
                   value={columnFilters[colKey]}
                   autoComplete="off"
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (SEARCH_MENU_COLS.has(colKey)) {
+                      openColFilterMenu(colKey, e.currentTarget);
+                    }
+                  }}
+                  onFocus={(e) => {
+                    if (SEARCH_MENU_COLS.has(colKey)) {
+                      openColFilterMenu(colKey, e.currentTarget);
+                    }
+                  }}
                   onChange={(e) => {
                     const val = e.target.value;
                     setColumnFilters((prev) => ({ ...prev, [colKey]: val }));
                     setActiveCellFilters((prev) => ({ ...prev, [colKey]: null }));
+                    if (SEARCH_MENU_COLS.has(colKey)) {
+                      openColFilterMenu(colKey, e.currentTarget);
+                    }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") {
@@ -638,6 +851,7 @@ export function UiComponentsTableView() {
                         setActiveCellFilters((prev) => ({ ...prev, [colKey]: null }));
                         setOpenHeaderSearch((prev) => ({ ...prev, [colKey]: false }));
                       }
+                      setColFilterMenuState((prev) => ({ ...prev, open: false, col: null }));
                     }
                   }}
                 />
@@ -651,6 +865,9 @@ export function UiComponentsTableView() {
                     setColumnFilters((prev) => ({ ...prev, [colKey]: "" }));
                     setActiveCellFilters((prev) => ({ ...prev, [colKey]: null }));
                     setOpenHeaderSearch((prev) => ({ ...prev, [colKey]: false }));
+                    if (colFilterMenuState.open && colFilterMenuState.col === colKey) {
+                      setColFilterMenuState((prev) => ({ ...prev, open: false, col: null }));
+                    }
                   }}
                 >
                   ✕
@@ -827,16 +1044,43 @@ export function UiComponentsTableView() {
               <span>View</span>
             </button>
 
-            <div className={`ui-view-menu${viewMenuOpen ? " is-open" : ""}`} id="ui-view-menu">
-              {TABLE_COLUMNS.map((col) => {
+            <div
+              ref={viewMenuRef}
+              className={`ui-view-menu${viewMenuOpen ? " is-open" : ""}${pointerDrag ? " is-reordering" : ""}`}
+              id="ui-view-menu"
+            >
+              {menuColumns.map((col, idx) => {
                 const isVisible = columnVisibility[col.id] !== false;
+                const isPointerDragged = pointerDrag?.draggedCol === col.id;
+                let transformStyle: string | undefined;
+                if (pointerDrag) {
+                  if (isPointerDragged) {
+                    transformStyle = `translateY(${pointerDrag.deltaY}px) scale(1.015)`;
+                  } else if (
+                    pointerDrag.startIndex < pointerDrag.targetIndex &&
+                    idx > pointerDrag.startIndex &&
+                    idx <= pointerDrag.targetIndex
+                  ) {
+                    transformStyle = `translateY(-${pointerDrag.step}px)`;
+                  } else if (
+                    pointerDrag.startIndex > pointerDrag.targetIndex &&
+                    idx >= pointerDrag.targetIndex &&
+                    idx < pointerDrag.startIndex
+                  ) {
+                    transformStyle = `translateY(${pointerDrag.step}px)`;
+                  }
+                }
+
                 return (
                   <div
                     key={col.id}
-                    className={`view-menu-item${isVisible ? "" : " is-hidden"}`}
+                    className={`view-menu-item${isVisible ? "" : " is-hidden"}${isPointerDragged ? " is-pointer-dragging" : ""}`}
                     data-col={col.id}
+                    style={transformStyle ? { transform: transformStyle } : undefined}
+                    onMouseDown={(e) => handleViewItemMouseDown(e, col.id)}
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (justDraggedRef.current) return;
                       const visibleCount = Object.values(columnVisibility).filter(Boolean).length;
                       if (columnVisibility[col.id] && visibleCount <= 1) {
                         showToast("At least one column must be visible", "warning");
@@ -845,6 +1089,16 @@ export function UiComponentsTableView() {
                       setColumnVisibility((prev) => ({ ...prev, [col.id]: !prev[col.id] }));
                     }}
                   >
+                    <span className="view-drag-handle" title="Drag to reorder column">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                        <circle cx="9" cy="6" r="1.75" />
+                        <circle cx="15" cy="6" r="1.75" />
+                        <circle cx="9" cy="12" r="1.75" />
+                        <circle cx="15" cy="12" r="1.75" />
+                        <circle cx="9" cy="18" r="1.75" />
+                        <circle cx="15" cy="18" r="1.75" />
+                      </svg>
+                    </span>
                     <span className="view-item-name">{col.label}</span>
                     <span className="view-item-check">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -860,38 +1114,43 @@ export function UiComponentsTableView() {
       </div>
 
       {/* Data Table */}
-      <div className="ui-data-table-wrapper">
+      <div className="ui-data-table-wrapper" ref={wrapperRef}>
         <table
           ref={tableRef}
           className="ui-data-table"
           id="expense-data-table"
-          style={{ width: `${totalTableWidth}px`, minWidth: 0 }}
+          style={{ width: totalTableWidth > 0 ? `${totalTableWidth}px` : undefined, minWidth: 0 }}
         >
           <thead>
             <tr>
-              {renderTh("recordId", "Record ID")}
-              {renderTh("spentBy", "Spent By")}
-              {renderTh("category", "Category")}
-              {renderTh("amount", "Amount")}
-              {renderTh("date", "Date")}
-              {renderTh("file", "File / Project")}
-              {columnVisibility.actions ? (
-                <th
-                  className="resizable-th"
-                  data-col="actions"
-                  style={{ width: `${colWidths.actions}px`, minWidth: `${colWidths.actions}px`, maxWidth: `${colWidths.actions}px` }}
-                >
-                  <div className="th-header-inner">
-                    <span className="th-title-text">Action</span>
-                  </div>
-                  <div
-                    className={`col-resizer${resizingCol === "actions" ? " resizing" : ""}`}
-                    title="Drag to resize column (double-click to reset)"
-                    onMouseDown={(e) => handleResizerMouseDown(e, "actions")}
-                    onDoubleClick={(e) => handleResizerDoubleClick(e, "actions")}
-                  />
-                </th>
-              ) : null}
+              {orderedColumns.map((col) => {
+                if (col.id !== "actions") {
+                  return renderTh(col.id, col.label);
+                }
+                if (!columnVisibility.actions) return null;
+                return (
+                  <th
+                    key="actions"
+                    className={`resizable-th${isActionsExpanded ? " is-actions-expanded" : ""}`}
+                    data-col="actions"
+                    style={{
+                      width: `${effectiveActionsWidth}px`,
+                      minWidth: `${effectiveActionsWidth}px`,
+                      maxWidth: `${effectiveActionsWidth}px`,
+                    }}
+                  >
+                    <div className="th-header-inner">
+                      <span className="th-title-text">Action</span>
+                    </div>
+                    <div
+                      className={`col-resizer${resizingCol === "actions" ? " resizing" : ""}`}
+                      title="Drag to resize column (double-click to reset)"
+                      onMouseDown={(e) => handleResizerMouseDown(e, "actions")}
+                      onDoubleClick={(e) => handleResizerDoubleClick(e, "actions")}
+                    />
+                  </th>
+                );
+              })}
             </tr>
           </thead>
 
@@ -899,7 +1158,7 @@ export function UiComponentsTableView() {
             {list.length === 0 ? (
               currentTab === "archived" && !hasAnyFilter ? (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: "48px 20px" }}>
+                  <td colSpan={orderedColumns.filter((c) => columnVisibility[c.id] !== false).length || 1} style={{ textAlign: "center", padding: "48px 20px" }}>
                     <div style={{ fontSize: "26px", marginBottom: "8px" }}>📦</div>
                     <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
                       No archived records
@@ -914,7 +1173,7 @@ export function UiComponentsTableView() {
                 </tr>
               ) : (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: "center", padding: "48px 20px" }}>
+                  <td colSpan={orderedColumns.filter((c) => columnVisibility[c.id] !== false).length || 1} style={{ textAlign: "center", padding: "48px 20px" }}>
                     <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
                       No matching records found
                     </div>
@@ -931,171 +1190,186 @@ export function UiComponentsTableView() {
               list.map((item) => {
                 return (
                   <tr key={item.id} data-id={item.id}>
-                    {columnVisibility.recordId ? (
-                      <td
-                        className={`record-id-cell filterable-cell${activeCellFilters.recordId === item.recordId ? " cell-filter-active" : ""}`}
-                        data-col="recordId"
-                        title={`Click to filter by ${item.recordId}`}
-                        onClick={() => handleCellClick("recordId", item.recordId)}
-                      >
-                        <span className="record-id-badge">
-                          {renderHighlightedText(item.recordId, [columnFilters.recordId, searchQuery])}
-                        </span>
-                      </td>
-                    ) : null}
-
-                    {columnVisibility.spentBy ? (
-                      <td
-                        className={`filterable-cell${activeCellFilters.spentBy === item.spentBy ? " cell-filter-active" : ""}`}
-                        data-col="spentBy"
-                        title={`Click cell to filter by ${item.spentBy}`}
-                        onClick={() => handleCellClick("spentBy", item.spentBy)}
-                      >
-                        <span
-                          className="cell-text-interactive"
-                          data-action="details"
-                          data-type="Member"
-                          data-key={item.spentBy}
-                          title="Click to view details modal"
-                          onClick={(e) => {
-                            if (item.spentBy && item.spentBy !== "-") {
-                              e.stopPropagation();
-                              openDetails(item.spentBy, "Member");
-                            }
-                          }}
-                        >
-                          {renderHighlightedText(item.spentBy, [columnFilters.spentBy, searchQuery])}
-                        </span>
-                      </td>
-                    ) : null}
-
-                    {columnVisibility.category ? (
-                      <td
-                        className={`filterable-cell${activeCellFilters.category === item.category ? " cell-filter-active" : ""}`}
-                        data-col="category"
-                        title={`Click cell to filter by ${item.category}`}
-                        onClick={() => handleCellClick("category", item.category)}
-                      >
-                        <span
-                          className="cell-text-interactive category-badge"
-                          data-action="details"
-                          data-type="Category"
-                          data-key={item.category}
-                          title="Click to view details modal"
-                          onClick={(e) => {
-                            if (item.category && item.category !== "-") {
-                              e.stopPropagation();
-                              openDetails(item.category, "Category");
-                            }
-                          }}
-                        >
-                          {renderHighlightedText(item.category, [columnFilters.category, searchQuery])}
-                        </span>
-                      </td>
-                    ) : null}
-
-                    {columnVisibility.amount ? (
-                      <td
-                        className={`filterable-cell${activeCellFilters.amount === item.amount ? " cell-filter-active" : ""}`}
-                        data-col="amount"
-                        style={{ fontWeight: 700, fontFamily: "var(--font-mono)", fontSize: "13.5px", color: "var(--color-text-primary)" }}
-                        title={`Click to filter by ${item.amount}`}
-                        onClick={() => handleCellClick("amount", item.amount)}
-                      >
-                        {renderHighlightedText(item.amount, [columnFilters.amount, searchQuery])}
-                      </td>
-                    ) : null}
-
-                    {columnVisibility.date ? (
-                      <td
-                        className={`filterable-cell${activeCellFilters.date === item.date ? " cell-filter-active" : ""}`}
-                        data-col="date"
-                        style={{ color: "var(--color-text-muted)", fontSize: "13px", whiteSpace: "nowrap" }}
-                        title={`Click to filter by ${item.date}`}
-                        onClick={() => handleCellClick("date", item.date)}
-                      >
-                        {renderHighlightedText(item.date, [columnFilters.date, searchQuery])}
-                      </td>
-                    ) : null}
-
-                    {columnVisibility.file ? (
-                      <td
-                        className={`filterable-cell${activeCellFilters.file === item.file ? " cell-filter-active" : ""}`}
-                        data-col="file"
-                        title={`Click cell to filter by ${item.file}`}
-                        onClick={() => handleCellClick("file", item.file)}
-                      >
-                        <span
-                          className="cell-text-interactive file-badge"
-                          data-action="details"
-                          data-type="File"
-                          data-key={item.file}
-                          title="Click to view details modal"
-                          onClick={(e) => {
-                            if (item.file && item.file !== "-") {
-                              e.stopPropagation();
-                              openDetails(item.file, "File");
-                            }
-                          }}
-                        >
-                          {renderHighlightedText(item.file, [columnFilters.file, searchQuery])}
-                        </span>
-                      </td>
-                    ) : null}
-
-                    {columnVisibility.actions ? (
-                      <td data-col="actions">
-                        <div className="ui-table-actions">
-                          <button
-                            type="button"
-                            className="btn-action-pill edit-btn"
-                            data-action="edit"
-                            title="Edit expense record"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEditRecordModal(item);
-                            }}
+                    {orderedColumns.map((col) => {
+                      if (!columnVisibility[col.id]) return null;
+                      if (col.id === "recordId") {
+                        return (
+                          <td
+                            key="recordId"
+                            className={`record-id-cell filterable-cell${activeCellFilters.recordId === item.recordId ? " cell-filter-active" : ""}`}
+                            data-col="recordId"
+                            title={`Click to filter by ${item.recordId}`}
+                            onClick={() => handleCellClick("recordId", item.recordId)}
                           >
-                            <QrewIcon name="edit" />
-                            <span>Edit</span>
-                          </button>
-                          {item.archived ? (
-                            <button
-                              type="button"
-                              className="btn-action-pill unarchive-btn"
-                              data-action="unarchive"
-                              title="Restore to Active records"
+                            <span className="record-id-badge">
+                              {renderHighlightedText(item.recordId, [columnFilters.recordId, searchQuery])}
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (col.id === "spentBy") {
+                        return (
+                          <td
+                            key="spentBy"
+                            className={`filterable-cell${activeCellFilters.spentBy === item.spentBy ? " cell-filter-active" : ""}`}
+                            data-col="spentBy"
+                            title={`Click cell to filter by ${item.spentBy}`}
+                            onClick={() => handleCellClick("spentBy", item.spentBy)}
+                          >
+                            <span
+                              className="cell-text-interactive"
+                              data-action="details"
+                              data-type="Member"
+                              data-key={item.spentBy}
+                              title="Click to view details modal"
                               onClick={(e) => {
-                                e.stopPropagation();
-                                handleUnarchiveRecord(item);
+                                if (item.spentBy && item.spentBy !== "-") {
+                                  e.stopPropagation();
+                                  openDetails(item.spentBy, "Member");
+                                }
                               }}
                             >
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-                                <path d="M21 3v5h-5" />
-                                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-                                <path d="M3 21v-5h5" />
-                              </svg>
-                              <span>Unarchive</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn-action-pill archive-btn"
-                              data-action="archive"
-                              title="Archive expense record"
+                              {renderHighlightedText(item.spentBy, [columnFilters.spentBy, searchQuery])}
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (col.id === "category") {
+                        return (
+                          <td
+                            key="category"
+                            className={`filterable-cell${activeCellFilters.category === item.category ? " cell-filter-active" : ""}`}
+                            data-col="category"
+                            title={`Click cell to filter by ${item.category}`}
+                            onClick={() => handleCellClick("category", item.category)}
+                          >
+                            <span
+                              className="cell-text-interactive category-badge"
+                              data-action="details"
+                              data-type="Category"
+                              data-key={item.category}
+                              title="Click to view details modal"
                               onClick={(e) => {
-                                e.stopPropagation();
-                                handleArchiveRecord(item);
+                                if (item.category && item.category !== "-") {
+                                  e.stopPropagation();
+                                  openDetails(item.category, "Category");
+                                }
                               }}
                             >
-                              <QrewIcon name="trash" />
-                              <span>Archive</span>
+                              {renderHighlightedText(item.category, [columnFilters.category, searchQuery])}
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (col.id === "amount") {
+                        return (
+                          <td
+                            key="amount"
+                            className={`filterable-cell${activeCellFilters.amount === item.amount ? " cell-filter-active" : ""}`}
+                            data-col="amount"
+                            style={{ fontWeight: 700, fontFamily: "var(--font-mono)", fontSize: "13.5px", color: "var(--color-text-primary)" }}
+                            title={`Click to filter by ${item.amount}`}
+                            onClick={() => handleCellClick("amount", item.amount)}
+                          >
+                            {renderHighlightedText(item.amount, [columnFilters.amount, searchQuery])}
+                          </td>
+                        );
+                      }
+                      if (col.id === "date") {
+                        return (
+                          <td
+                            key="date"
+                            className={`filterable-cell${activeCellFilters.date === item.date ? " cell-filter-active" : ""}`}
+                            data-col="date"
+                            style={{ color: "var(--color-text-muted)", fontSize: "13px", whiteSpace: "nowrap" }}
+                            title={`Click to filter by ${item.date}`}
+                            onClick={() => handleCellClick("date", item.date)}
+                          >
+                            {renderHighlightedText(item.date, [columnFilters.date, searchQuery])}
+                          </td>
+                        );
+                      }
+                      if (col.id === "file") {
+                        return (
+                          <td
+                            key="file"
+                            className={`filterable-cell${activeCellFilters.file === item.file ? " cell-filter-active" : ""}`}
+                            data-col="file"
+                            title={`Click cell to filter by ${item.file}`}
+                            onClick={() => handleCellClick("file", item.file)}
+                          >
+                            <span
+                              className="cell-text-interactive file-badge"
+                              data-action="details"
+                              data-type="File"
+                              data-key={item.file}
+                              title="Click to view details modal"
+                              onClick={(e) => {
+                                if (item.file && item.file !== "-") {
+                                  e.stopPropagation();
+                                  openDetails(item.file, "File");
+                                }
+                              }}
+                            >
+                              {renderHighlightedText(item.file, [columnFilters.file, searchQuery])}
+                            </span>
+                          </td>
+                        );
+                      }
+                      return (
+                        <td key="actions" data-col="actions" className={isActionsExpanded ? "is-actions-expanded" : undefined}>
+                          <div className="ui-table-actions">
+                            <button
+                              type="button"
+                              className="btn-action-pill edit-btn"
+                              data-action="edit"
+                              title="Edit expense record"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditRecordModal(item);
+                              }}
+                            >
+                              <QrewIcon name="edit" />
+                              <span>Edit</span>
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    ) : null}
+                            {item.archived ? (
+                              <button
+                                type="button"
+                                className="btn-action-pill unarchive-btn"
+                                data-action="unarchive"
+                                title="Restore to Active records"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleUnarchiveRecord(item);
+                                }}
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                                  <path d="M21 3v5h-5" />
+                                  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                                  <path d="M3 21v-5h5" />
+                                </svg>
+                                <span>Unarchive</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn-action-pill archive-btn"
+                                data-action="archive"
+                                title="Archive expense record"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleArchiveRecord(item);
+                                }}
+                              >
+                                <QrewIcon name="trash" />
+                                <span>Archive</span>
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })
@@ -1103,6 +1377,51 @@ export function UiComponentsTableView() {
           </tbody>
         </table>
       </div>
+
+      {/* Column Search Item Menu Portal (Spent By, Category, File / Project) */}
+      {typeof document !== "undefined" && colFilterMenuState.open && colFilterMenuState.col
+        ? createPortal(
+            <div
+              ref={colFilterMenuRef}
+              id="ui-col-filter-menu"
+              className="ui-sort-menu ui-col-filter-menu is-open"
+              style={colFilterMenuState.style}
+            >
+              <div className="col-filter-menu-header">
+                Filter {TABLE_COLUMNS.find((c) => c.id === colFilterMenuState.col)?.label || colFilterMenuState.col}
+              </div>
+              {colFilterMenuItems.length === 0 ? (
+                <div className="col-filter-menu-empty">No matching items</div>
+              ) : (
+                colFilterMenuItems.map((val) => {
+                  const activeCol = colFilterMenuState.col!;
+                  const currentSel = activeCellFilters[activeCol] || columnFilters[activeCol].trim();
+                  const isSelected = Boolean(currentSel && currentSel.toLowerCase() === val.toLowerCase());
+                  return (
+                    <div
+                      key={val}
+                      className={`sort-menu-item${isSelected ? " is-active" : ""}`}
+                      data-val={val}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCellClick(activeCol, val);
+                        setColFilterMenuState((prev) => ({ ...prev, open: false, col: null }));
+                      }}
+                    >
+                      <span className="sort-item-label">{val}</span>
+                      <span className="sort-item-check">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>,
+            document.body
+          )
+        : null}
 
       {/* Floating Sort Menu Portal */}
       {typeof document !== "undefined" && sortMenuState.open
