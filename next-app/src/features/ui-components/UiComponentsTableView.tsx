@@ -10,27 +10,72 @@ import type { DetailsModalEntry, ExpenseRecord } from "@/lib/types";
 type ColKey = "recordId" | "spentBy" | "category" | "amount" | "date" | "file";
 type AllColKey = ColKey | "actions";
 
-interface SortOption {
+interface SortRowButton {
   id: string;
-  col: ColKey | null;
-  dir: "asc" | "desc" | null;
-  label: string;
-  isDivider?: boolean;
+  col: ColKey;
+  dir: "asc" | "desc";
+  btnLabel: string;
+  fullLabel: string;
 }
 
-const SORT_OPTIONS: SortOption[] = [
-  { id: "date-desc", col: "date", dir: "desc", label: "Date (Newest)" },
-  { id: "date-asc", col: "date", dir: "asc", label: "Date (Oldest)" },
-  { id: "spentBy-asc", col: "spentBy", dir: "asc", label: "Spent By (A-Z)" },
-  { id: "spentBy-desc", col: "spentBy", dir: "desc", label: "Spent By (Z-A)" },
-  { id: "category-asc", col: "category", dir: "asc", label: "Category (A-Z)" },
-  { id: "category-desc", col: "category", dir: "desc", label: "Category (Z-A)" },
-  { id: "amount-asc", col: "amount", dir: "asc", label: "Amount (Lowest)" },
-  { id: "amount-desc", col: "amount", dir: "desc", label: "Amount (Highest)" },
-  { id: "file-asc", col: "file", dir: "asc", label: "File / Project (A-Z)" },
-  { id: "file-desc", col: "file", dir: "desc", label: "File / Project (Z-A)" },
-  { id: "recordId-asc", col: "recordId", dir: "asc", label: "File ID (Asc) (default)" },
-  { id: "recordId-desc", col: "recordId", dir: "desc", label: "File ID (Desc)" },
+interface SortRowGroup {
+  isDivider?: false;
+  col: ColKey;
+  label: string;
+  buttons: [SortRowButton, SortRowButton];
+}
+
+type SortMenuEntry = SortRowGroup | { isDivider: true; id: string };
+
+const SORT_ROW_GROUPS: SortRowGroup[] = [
+  {
+    col: "date",
+    label: "Date",
+    buttons: [
+      { id: "date-desc", col: "date", dir: "desc", btnLabel: "Newest", fullLabel: "Date (Newest)" },
+      { id: "date-asc", col: "date", dir: "asc", btnLabel: "Oldest", fullLabel: "Date (Oldest)" },
+    ],
+  },
+  {
+    col: "spentBy",
+    label: "Spent By",
+    buttons: [
+      { id: "spentBy-asc", col: "spentBy", dir: "asc", btnLabel: "A-Z", fullLabel: "Spent By (A-Z)" },
+      { id: "spentBy-desc", col: "spentBy", dir: "desc", btnLabel: "Z-A", fullLabel: "Spent By (Z-A)" },
+    ],
+  },
+  {
+    col: "category",
+    label: "Category",
+    buttons: [
+      { id: "category-asc", col: "category", dir: "asc", btnLabel: "A-Z", fullLabel: "Category (A-Z)" },
+      { id: "category-desc", col: "category", dir: "desc", btnLabel: "Z-A", fullLabel: "Category (Z-A)" },
+    ],
+  },
+  {
+    col: "amount",
+    label: "Amount",
+    buttons: [
+      { id: "amount-asc", col: "amount", dir: "asc", btnLabel: "Lowest", fullLabel: "Amount (Lowest)" },
+      { id: "amount-desc", col: "amount", dir: "desc", btnLabel: "Highest", fullLabel: "Amount (Highest)" },
+    ],
+  },
+  {
+    col: "file",
+    label: "File / Project",
+    buttons: [
+      { id: "file-asc", col: "file", dir: "asc", btnLabel: "A-Z", fullLabel: "File / Project (A-Z)" },
+      { id: "file-desc", col: "file", dir: "desc", btnLabel: "Z-A", fullLabel: "File / Project (Z-A)" },
+    ],
+  },
+  {
+    col: "recordId",
+    label: "File ID",
+    buttons: [
+      { id: "recordId-asc", col: "recordId", dir: "asc", btnLabel: "Asc (default)", fullLabel: "File ID (Asc) (default)" },
+      { id: "recordId-desc", col: "recordId", dir: "desc", btnLabel: "Desc", fullLabel: "File ID (Desc)" },
+    ],
+  },
 ];
 
 const SEARCH_MENU_COLS = new Set<ColKey>(["spentBy", "category", "file"]);
@@ -97,46 +142,115 @@ function renderHighlightedText(text: string, queries: string[]): React.ReactNode
   });
 }
 
-function EditExpenseForm({
+function getNextRecordId(records: ExpenseRecord[]): string {
+  let maxNum = 0;
+  for (const rec of records) {
+    const m = /^REC-(\d+)$/i.exec(String(rec.recordId || "").trim());
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `REC-${String(maxNum + 1).padStart(3, "0")}`;
+}
+
+function getTodayFormattedDate(): string {
+  return new Date().toLocaleDateString("en-US", {
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+  });
+}
+
+function normalizeExpenseAmount(raw: string, fallbackAmount = "$0.00", fallbackNum = 0): { amount: string; numericAmount: number } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { amount: fallbackAmount, numericAmount: fallbackNum };
+  }
+  const cleanNumeric = trimmed.replace(/[$,\s]/g, "");
+  const parsed = parseFloat(trimmed.replace(/[^0-9.]/g, ""));
+  if (!Number.isNaN(parsed) && /^\d+(?:\.\d+)?$/.test(cleanNumeric)) {
+    return { amount: `$${parsed.toFixed(2)}`, numericAmount: parsed };
+  }
+  return {
+    amount: trimmed.startsWith("$") ? trimmed : `$${trimmed}`,
+    numericAmount: !Number.isNaN(parsed) ? parsed : fallbackNum,
+  };
+}
+
+function ExpenseRecordForm({
   item,
+  defaultRecordId,
+  submitLabel,
   onSave,
   onCancel,
 }: {
-  item: ExpenseRecord;
-  onSave: (patch: Partial<ExpenseRecord>) => void;
+  item: ExpenseRecord | null;
+  defaultRecordId: string;
+  submitLabel: string;
+  onSave: (payload: Omit<ExpenseRecord, "id" | "archived">) => void;
   onCancel: () => void;
 }) {
-  const [spentBy, setSpentBy] = useState(item.spentBy);
-  const [category, setCategory] = useState(item.category);
-  const [amount, setAmount] = useState(item.amount);
-  const [date, setDate] = useState(item.date);
-  const [file, setFile] = useState(item.file);
-  const [description, setDescription] = useState(item.description);
+  const [recordId, setRecordId] = useState(item ? item.recordId : defaultRecordId);
+  const [spentBy, setSpentBy] = useState(item ? item.spentBy : "");
+  const [category, setCategory] = useState(item ? item.category : "Office");
+  const [amount, setAmount] = useState(item ? item.amount : "");
+  const [date, setDate] = useState(item ? item.date : getTodayFormattedDate());
+  const [file, setFile] = useState(item ? item.file : "");
+  const [description, setDescription] = useState(item ? item.description : "");
 
   return (
     <form
-      id="edit-expense-form"
+      id="expense-record-form"
       style={{ display: "flex", flexDirection: "column", gap: "14px" }}
       onSubmit={(e) => {
         e.preventDefault();
-        const nextAmount = amount.trim() || item.amount;
-        const parsedNum = parseFloat(nextAmount.replace(/[^0-9.]/g, ""));
+        const normalized = normalizeExpenseAmount(
+          amount,
+          item ? item.amount : "$0.00",
+          item ? item.numericAmount : 0
+        );
         onSave({
-          spentBy: spentBy.trim() || item.spentBy,
+          recordId: recordId.trim() || defaultRecordId,
+          spentBy: spentBy.trim() || item?.spentBy || "-",
           category,
-          amount: nextAmount,
-          numericAmount: !Number.isNaN(parsedNum) ? parsedNum : item.numericAmount,
-          date: date.trim() || item.date,
-          file: file.trim() || item.file,
+          amount: normalized.amount,
+          numericAmount: normalized.numericAmount,
+          date: date.trim() || item?.date || getTodayFormattedDate(),
+          file: file.trim() || item?.file || "-",
           description: description.trim() || "-",
         });
       }}
     >
-      <div className="form-group">
-        <label className="form-label">
-          Spent By <span className="required">*</span>
-        </label>
-        <input type="text" className="form-input" id="edit-spent-by" value={spentBy} onChange={(e) => setSpentBy(e.target.value)} required />
+      <div className="form-row-2col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+        <div className="form-group">
+          <label className="form-label">
+            File ID <span className="required">*</span>
+          </label>
+          <input
+            type="text"
+            className="form-input"
+            id="edit-record-id"
+            placeholder="e.g. REC-011"
+            value={recordId}
+            onChange={(e) => setRecordId(e.target.value)}
+            required
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label">
+            Spent By <span className="required">*</span>
+          </label>
+          <input
+            type="text"
+            className="form-input"
+            id="edit-spent-by"
+            placeholder="e.g. Sakib"
+            value={spentBy}
+            onChange={(e) => setSpentBy(e.target.value)}
+            required
+          />
+        </div>
       </div>
       <div className="form-row-2col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
         <div className="form-group">
@@ -153,7 +267,15 @@ function EditExpenseForm({
           <label className="form-label">
             Amount <span className="required">*</span>
           </label>
-          <input type="text" className="form-input" id="edit-amount" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+          <input
+            type="text"
+            className="form-input"
+            id="edit-amount"
+            placeholder="e.g. $250.00"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            required
+          />
         </div>
       </div>
       <div className="form-row-2col" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
@@ -161,25 +283,48 @@ function EditExpenseForm({
           <label className="form-label">
             Date <span className="required">*</span>
           </label>
-          <input type="text" className="form-input" id="edit-date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          <input
+            type="text"
+            className="form-input"
+            id="edit-date"
+            placeholder="e.g. Dec 05, 2026"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            required
+          />
         </div>
         <div className="form-group">
           <label className="form-label">
             File / Project <span className="required">*</span>
           </label>
-          <input type="text" className="form-input" id="edit-file" value={file} onChange={(e) => setFile(e.target.value)} required />
+          <input
+            type="text"
+            className="form-input"
+            id="edit-file"
+            placeholder="e.g. Schumi 2"
+            value={file}
+            onChange={(e) => setFile(e.target.value)}
+            required
+          />
         </div>
       </div>
       <div className="form-group">
         <label className="form-label">Description / Notes</label>
-        <input type="text" className="form-input" id="edit-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
+        <input
+          type="text"
+          className="form-input"
+          id="edit-desc"
+          placeholder="Optional description or notes"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
       </div>
       <div className="modal-footer" style={{ padding: "12px 0 0", marginTop: "4px" }}>
         <button type="button" className="btn btn-secondary" onClick={onCancel}>
           Cancel
         </button>
         <button type="submit" className="btn btn-primary" id="btn-save-expense">
-          Save Changes
+          {submitLabel}
         </button>
       </div>
     </form>
@@ -520,8 +665,9 @@ export function UiComponentsTableView() {
         return;
       }
 
-      const posStyle = computeFloatingPosStyle(anchorEl, 224);
+      const posStyle = computeFloatingPosStyle(anchorEl, 312);
       setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
+      setViewMenuOpen(false);
       setSortMenuState({ open: true, focusCol, anchorKey, style: posStyle });
     },
     [sortMenuState.open, sortMenuState.anchorKey]
@@ -682,12 +828,42 @@ export function UiComponentsTableView() {
     }
   };
 
+  const openAddRecordModal = () => {
+    const nextId = getNextRecordId(expenses);
+    openModal({
+      title: "Add New Record",
+      body: (
+        <ExpenseRecordForm
+          item={null}
+          defaultRecordId={nextId}
+          submitLabel="Add Record"
+          onCancel={closeModal}
+          onSave={(payload) => {
+            const newRecord: ExpenseRecord = {
+              id: `exp_${Date.now()}`,
+              ...payload,
+              archived: false,
+            };
+            setExpenses((prev) => [...prev, newRecord]);
+            if (currentTab === "archived") {
+              setCurrentTab("active");
+            }
+            closeModal();
+            showToast(`Added record ${newRecord.recordId} (${newRecord.spentBy} - ${newRecord.amount})`, "success");
+          }}
+        />
+      ),
+    });
+  };
+
   const openEditRecordModal = (item: ExpenseRecord) => {
     openModal({
       title: "Edit Expense Record",
       body: (
-        <EditExpenseForm
+        <ExpenseRecordForm
           item={item}
+          defaultRecordId={item.recordId}
+          submitLabel="Save Changes"
           onCancel={closeModal}
           onSave={(patch) => {
             setExpenses((prev) => prev.map((r) => (r.id === item.id ? { ...r, ...patch } : r)));
@@ -717,17 +893,13 @@ export function UiComponentsTableView() {
     showToast(`Record ${item.recordId} restored to Active Records`, "success");
   };
 
-  const sortMenuOptions = useMemo(() => {
+  const sortMenuGroups = useMemo<SortMenuEntry[]>(() => {
     if (!sortMenuState.focusCol) {
-      return [...SORT_OPTIONS];
+      return [...SORT_ROW_GROUPS];
     }
-    const colOpts = SORT_OPTIONS.filter((o) => o.col === sortMenuState.focusCol);
-    const otherOpts = SORT_OPTIONS.filter((o) => o.col !== sortMenuState.focusCol);
-    return [
-      ...colOpts,
-      { isDivider: true, id: "div1", col: null, dir: null, label: "" },
-      ...otherOpts,
-    ];
+    const focusGroup = SORT_ROW_GROUPS.filter((g) => g.col === sortMenuState.focusCol);
+    const otherGroups = SORT_ROW_GROUPS.filter((g) => g.col !== sortMenuState.focusCol);
+    return [...focusGroup, { isDivider: true, id: "div1" }, ...otherGroups];
   }, [sortMenuState.focusCol]);
 
   const colFilterMenuItems = useMemo(() => {
@@ -941,6 +1113,23 @@ export function UiComponentsTableView() {
 
   return (
     <div className="ui-table-container">
+      {/* Top Action Bar Above View */}
+      <div className="ui-table-top-actions">
+        <button
+          type="button"
+          className="btn-add-record"
+          id="btn-add-record"
+          title="Add a new expense record"
+          onClick={openAddRecordModal}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>Add Record</span>
+        </button>
+      </div>
+
       {/* Toolbar */}
       <div className="ui-table-toolbar">
         <div className="ui-toolbar-left">
@@ -1027,6 +1216,8 @@ export function UiComponentsTableView() {
               title="Customize Columns"
               onClick={(e) => {
                 e.stopPropagation();
+                setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
+                setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
                 setViewMenuOpen((prev) => !prev);
               }}
             >
@@ -1427,31 +1618,37 @@ export function UiComponentsTableView() {
       {typeof document !== "undefined" && sortMenuState.open
         ? createPortal(
             <div ref={sortMenuRef} id="ui-sort-menu" className="ui-sort-menu is-open" style={sortMenuState.style}>
-              {sortMenuOptions.map((opt) => {
-                if (opt.isDivider) {
-                  return <div key={opt.id} className="sort-menu-divider" />;
+              {sortMenuGroups.map((entry) => {
+                if ("isDivider" in entry && entry.isDivider) {
+                  return <div key={entry.id} className="sort-menu-divider" />;
                 }
-                const isSelected = (sortConfig && sortConfig.id === opt.id) || (!sortConfig && !opt.col);
+                const row = entry as SortRowGroup;
+                const isRowActive = Boolean(sortConfig && sortConfig.col === row.col);
                 return (
-                  <div
-                    key={opt.id}
-                    className={`sort-menu-item${isSelected ? " is-active" : ""}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (!opt.col || !opt.dir) {
-                        setSortConfig(null);
-                      } else {
-                        setSortConfig({ id: opt.id, col: opt.col, dir: opt.dir, label: opt.label });
-                      }
-                      setSortMenuState((prev) => ({ ...prev, open: false, anchorKey: null }));
-                    }}
-                  >
-                    <span className="sort-item-label">{opt.label}</span>
-                    <span className="sort-item-check">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    </span>
+                  <div key={row.col} className={`sort-menu-row${isRowActive ? " is-active" : ""}`} data-col={row.col}>
+                    <span className="sort-row-label">{row.label}</span>
+                    <div className="sort-row-actions">
+                      {row.buttons.map((btn) => {
+                        const isBtnActive = Boolean(sortConfig && sortConfig.id === btn.id);
+                        return (
+                          <button
+                            key={btn.id}
+                            type="button"
+                            className={`sort-dir-btn${isBtnActive ? " is-active" : ""}`}
+                            data-id={btn.id}
+                            data-col={btn.col}
+                            data-dir={btn.dir}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSortConfig({ id: btn.id, col: btn.col, dir: btn.dir, label: btn.fullLabel });
+                              setSortMenuState((prev) => ({ ...prev, open: false, anchorKey: null }));
+                            }}
+                          >
+                            {btn.btnLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })}

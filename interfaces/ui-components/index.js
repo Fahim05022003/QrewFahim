@@ -177,20 +177,56 @@
     return str === '' || str === '-' || str === '—' || str === 'N/A' || str === 'None';
   };
 
-  // Comprehensive Sort Options
-  const SORT_OPTIONS = [
-    { id: 'date-desc', col: 'date', dir: 'desc', label: 'Date (Newest)' },
-    { id: 'date-asc', col: 'date', dir: 'asc', label: 'Date (Oldest)' },
-    { id: 'spentBy-asc', col: 'spentBy', dir: 'asc', label: 'Spent By (A-Z)' },
-    { id: 'spentBy-desc', col: 'spentBy', dir: 'desc', label: 'Spent By (Z-A)' },
-    { id: 'category-asc', col: 'category', dir: 'asc', label: 'Category (A-Z)' },
-    { id: 'category-desc', col: 'category', dir: 'desc', label: 'Category (Z-A)' },
-    { id: 'amount-asc', col: 'amount', dir: 'asc', label: 'Amount (Lowest)' },
-    { id: 'amount-desc', col: 'amount', dir: 'desc', label: 'Amount (Highest)' },
-    { id: 'file-asc', col: 'file', dir: 'asc', label: 'File / Project (A-Z)' },
-    { id: 'file-desc', col: 'file', dir: 'desc', label: 'File / Project (Z-A)' },
-    { id: 'recordId-asc', col: 'recordId', dir: 'asc', label: 'File ID (Asc) (default)' },
-    { id: 'recordId-desc', col: 'recordId', dir: 'desc', label: 'File ID (Desc)' }
+  // Compact 1-Row-Per-Column Sort Options
+  const SORT_ROW_GROUPS = [
+    {
+      col: 'date',
+      label: 'Date',
+      buttons: [
+        { id: 'date-desc', col: 'date', dir: 'desc', btnLabel: 'Newest', fullLabel: 'Date (Newest)' },
+        { id: 'date-asc', col: 'date', dir: 'asc', btnLabel: 'Oldest', fullLabel: 'Date (Oldest)' }
+      ]
+    },
+    {
+      col: 'spentBy',
+      label: 'Spent By',
+      buttons: [
+        { id: 'spentBy-asc', col: 'spentBy', dir: 'asc', btnLabel: 'A-Z', fullLabel: 'Spent By (A-Z)' },
+        { id: 'spentBy-desc', col: 'spentBy', dir: 'desc', btnLabel: 'Z-A', fullLabel: 'Spent By (Z-A)' }
+      ]
+    },
+    {
+      col: 'category',
+      label: 'Category',
+      buttons: [
+        { id: 'category-asc', col: 'category', dir: 'asc', btnLabel: 'A-Z', fullLabel: 'Category (A-Z)' },
+        { id: 'category-desc', col: 'category', dir: 'desc', btnLabel: 'Z-A', fullLabel: 'Category (Z-A)' }
+      ]
+    },
+    {
+      col: 'amount',
+      label: 'Amount',
+      buttons: [
+        { id: 'amount-asc', col: 'amount', dir: 'asc', btnLabel: 'Lowest', fullLabel: 'Amount (Lowest)' },
+        { id: 'amount-desc', col: 'amount', dir: 'desc', btnLabel: 'Highest', fullLabel: 'Amount (Highest)' }
+      ]
+    },
+    {
+      col: 'file',
+      label: 'File / Project',
+      buttons: [
+        { id: 'file-asc', col: 'file', dir: 'asc', btnLabel: 'A-Z', fullLabel: 'File / Project (A-Z)' },
+        { id: 'file-desc', col: 'file', dir: 'desc', btnLabel: 'Z-A', fullLabel: 'File / Project (Z-A)' }
+      ]
+    },
+    {
+      col: 'recordId',
+      label: 'File ID',
+      buttons: [
+        { id: 'recordId-asc', col: 'recordId', dir: 'asc', btnLabel: 'Asc (default)', fullLabel: 'File ID (Asc) (default)' },
+        { id: 'recordId-desc', col: 'recordId', dir: 'desc', btnLabel: 'Desc', fullLabel: 'File ID (Desc)' }
+      ]
+    }
   ];
 
   const SEARCH_MENU_COLS = new Set(['spentBy', 'category', 'file']);
@@ -614,12 +650,19 @@
     });
   };
 
-  const openColFilterMenu = (colKey, anchorEl) => {
-    closeSortMenu();
+  const closeViewMenu = () => {
     const viewMenu = document.getElementById('ui-view-menu');
     const viewBtn = document.getElementById('btn-view-toggle');
     if (viewMenu) viewMenu.classList.remove('is-open');
-    if (viewBtn) viewBtn.classList.remove('is-active');
+    if (viewBtn) {
+      viewBtn.classList.remove('is-active');
+      viewBtn.setAttribute('aria-expanded', 'false');
+    }
+  };
+
+  const openColFilterMenu = (colKey, anchorEl) => {
+    closeSortMenu();
+    closeViewMenu();
 
     let menu = document.getElementById('ui-col-filter-menu');
     if (!menu) {
@@ -663,6 +706,7 @@
 
   const openSortMenu = (anchorEl, focusCol) => {
     closeColFilterMenu();
+    closeViewMenu();
     let menu = document.getElementById('ui-sort-menu');
     if (!menu) {
       menu = document.createElement('div');
@@ -680,48 +724,48 @@
 
     sortMenuAnchor = anchorEl;
 
-    let options = [...SORT_OPTIONS];
+    let groups = [...SORT_ROW_GROUPS];
     if (focusCol) {
-      const colOpts = options.filter(o => o.col === focusCol);
-      const otherOpts = options.filter(o => o.col !== focusCol);
-      options = [
-        ...colOpts,
+      const colGroups = groups.filter(g => g.col === focusCol);
+      const otherGroups = groups.filter(g => g.col !== focusCol);
+      groups = [
+        ...colGroups,
         { isDivider: true },
-        ...otherOpts
+        ...otherGroups
       ];
     }
 
-    menu.innerHTML = options.map(opt => {
-      if (opt.isDivider) {
+    menu.innerHTML = groups.map(group => {
+      if (group.isDivider) {
         return `<div class="sort-menu-divider"></div>`;
       }
-      const isSelected = (sortConfig && sortConfig.id === opt.id) || (!sortConfig && !opt.col);
+      const isRowActive = sortConfig && sortConfig.col === group.col;
       return `
-        <div class="sort-menu-item ${isSelected ? 'is-active' : ''}" data-id="${opt.id || ''}" data-col="${opt.col || ''}" data-dir="${opt.dir || ''}" data-label="${QrewUI.escapeHtml(opt.label)}">
-          <span class="sort-item-label">${QrewUI.escapeHtml(opt.label)}</span>
-          <span class="sort-item-check">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12"/>
-            </svg>
-          </span>
+        <div class="sort-menu-row ${isRowActive ? 'is-active' : ''}" data-col="${group.col}">
+          <span class="sort-row-label">${QrewUI.escapeHtml(group.label)}</span>
+          <div class="sort-row-actions">
+            ${group.buttons.map(btn => {
+              const isSelected = sortConfig && sortConfig.id === btn.id;
+              return `
+                <button type="button" class="sort-dir-btn ${isSelected ? 'is-active' : ''}" data-id="${btn.id}" data-col="${btn.col}" data-dir="${btn.dir}" data-label="${QrewUI.escapeHtml(btn.fullLabel)}">
+                  ${QrewUI.escapeHtml(btn.btnLabel)}
+                </button>
+              `;
+            }).join('')}
+          </div>
         </div>
       `;
     }).join('');
 
-    menu.querySelectorAll('.sort-menu-item').forEach(item => {
-      item.onclick = (e) => {
+    menu.querySelectorAll('.sort-dir-btn').forEach(btn => {
+      btn.onclick = (e) => {
         e.stopPropagation();
-        const id = item.getAttribute('data-id');
-        const col = item.getAttribute('data-col');
-        const dir = item.getAttribute('data-dir');
-        const label = item.getAttribute('data-label');
+        const id = btn.getAttribute('data-id');
+        const col = btn.getAttribute('data-col');
+        const dir = btn.getAttribute('data-dir');
+        const label = btn.getAttribute('data-label');
 
-        if (!col) {
-          sortConfig = null;
-        } else {
-          sortConfig = { id, col, dir, label };
-        }
-
+        sortConfig = { id, col, dir, label };
         updateSortUi();
         closeSortMenu();
         renderTableRows();
@@ -733,7 +777,7 @@
     anchorEl.classList.add('is-active');
 
     const rect = anchorEl.getBoundingClientRect();
-    const menuWidth = 224;
+    const menuWidth = 312;
     const spaceBelow = window.innerHeight - rect.bottom;
 
     menu.style.position = 'fixed';
@@ -1258,11 +1302,13 @@
       e.stopPropagation();
       const isOpen = menu.classList.contains('is-open');
       if (isOpen) {
-        menu.classList.remove('is-open');
-        btn.classList.remove('is-active');
+        closeViewMenu();
       } else {
+        closeSortMenu();
+        closeColFilterMenu();
         menu.classList.add('is-open');
         btn.classList.add('is-active');
+        btn.setAttribute('aria-expanded', 'true');
       }
     };
 
@@ -1773,73 +1819,173 @@
     });
   };
 
-  // Edit Record Modal
-  const openEditModal = (id) => {
-    const item = expenses.find(e => e.id === id);
-    if (!item) return;
+  const getNextRecordId = () => {
+    let maxNum = 0;
+    expenses.forEach(rec => {
+      const m = /^REC-(\d+)$/i.exec(String(rec.recordId || '').trim());
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxNum) maxNum = n;
+      }
+    });
+    return `REC-${String(maxNum + 1).padStart(3, '0')}`;
+  };
+
+  const getTodayFormattedDate = () => {
+    return new Date().toLocaleDateString('en-US', {
+      month: 'short',
+      day: '2-digit',
+      year: 'numeric'
+    });
+  };
+
+  const normalizeExpenseAmount = (raw, fallbackAmount = '$0.00', fallbackNum = 0) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) {
+      return { amount: fallbackAmount, numericAmount: fallbackNum };
+    }
+    const cleanNumeric = trimmed.replace(/[$,\s]/g, '');
+    const parsed = parseFloat(trimmed.replace(/[^0-9.]/g, ''));
+    if (!isNaN(parsed) && /^\d+(?:\.\d+)?$/.test(cleanNumeric)) {
+      return { amount: `$${parsed.toFixed(2)}`, numericAmount: parsed };
+    }
+    return {
+      amount: trimmed.startsWith('$') ? trimmed : `$${trimmed}`,
+      numericAmount: !isNaN(parsed) ? parsed : fallbackNum
+    };
+  };
+
+  // Shared Add / Edit Record Modal
+  const openExpenseRecordModal = (item) => {
+    const isEdit = Boolean(item);
+    const defaultRecId = isEdit ? item.recordId : getNextRecordId();
+    const initialDate = isEdit ? item.date : getTodayFormattedDate();
 
     QrewUI.openModal({
-      title: 'Edit Expense Record',
+      title: isEdit ? 'Edit Expense Record' : 'Add New Record',
       bodyHtml: `
-        <form id="edit-expense-form" style="display:flex;flex-direction:column;gap:14px;">
-          <div class="form-group">
-            <label class="form-label">Spent By <span class="required">*</span></label>
-            <input type="text" class="form-input" id="edit-spent-by" value="${QrewUI.escapeHtml(item.spentBy)}" required>
+        <form id="expense-record-form" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="form-row-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div class="form-group">
+              <label class="form-label">File ID <span class="required">*</span></label>
+              <input type="text" class="form-input" id="edit-record-id" placeholder="e.g. REC-011" value="${QrewUI.escapeHtml(defaultRecId)}" required>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Spent By <span class="required">*</span></label>
+              <input type="text" class="form-input" id="edit-spent-by" placeholder="e.g. Sakib" value="${QrewUI.escapeHtml(isEdit ? item.spentBy : '')}" required>
+            </div>
           </div>
           <div class="form-row-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="form-group">
               <label class="form-label">Category <span class="required">*</span></label>
               <select class="form-input" id="edit-category">
-                <option value="Office" ${item.category === 'Office' ? 'selected' : ''}>Office</option>
-                <option value="MMD" ${item.category === 'MMD' ? 'selected' : ''}>MMD</option>
-                <option value="Levy Fund" ${item.category === 'Levy Fund' ? 'selected' : ''}>Levy Fund</option>
+                <option value="Office" ${!isEdit || item.category === 'Office' ? 'selected' : ''}>Office</option>
+                <option value="MMD" ${isEdit && item.category === 'MMD' ? 'selected' : ''}>MMD</option>
+                <option value="Levy Fund" ${isEdit && item.category === 'Levy Fund' ? 'selected' : ''}>Levy Fund</option>
               </select>
             </div>
             <div class="form-group">
               <label class="form-label">Amount <span class="required">*</span></label>
-              <input type="text" class="form-input" id="edit-amount" value="${QrewUI.escapeHtml(item.amount)}" required>
+              <input type="text" class="form-input" id="edit-amount" placeholder="e.g. $250.00" value="${QrewUI.escapeHtml(isEdit ? item.amount : '')}" required>
             </div>
           </div>
           <div class="form-row-2col" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="form-group">
               <label class="form-label">Date <span class="required">*</span></label>
-              <input type="text" class="form-input" id="edit-date" value="${QrewUI.escapeHtml(item.date)}" required>
+              <input type="text" class="form-input" id="edit-date" placeholder="e.g. Dec 05, 2026" value="${QrewUI.escapeHtml(initialDate)}" required>
             </div>
             <div class="form-group">
               <label class="form-label">File / Project <span class="required">*</span></label>
-              <input type="text" class="form-input" id="edit-file" value="${QrewUI.escapeHtml(item.file)}" required>
+              <input type="text" class="form-input" id="edit-file" placeholder="e.g. Schumi 2" value="${QrewUI.escapeHtml(isEdit ? item.file : '')}" required>
             </div>
           </div>
           <div class="form-group">
             <label class="form-label">Description / Notes</label>
-            <input type="text" class="form-input" id="edit-desc" value="${QrewUI.escapeHtml(item.description)}">
+            <input type="text" class="form-input" id="edit-desc" placeholder="Optional description or notes" value="${QrewUI.escapeHtml(isEdit ? item.description : '')}">
           </div>
         </form>
       `,
       footerHtml: `
         <button class="btn btn-secondary" onclick="QrewUI.closeModal()">Cancel</button>
-        <button class="btn btn-primary" id="btn-save-expense">Save Changes</button>
+        <button class="btn btn-primary" id="btn-save-expense">${isEdit ? 'Save Changes' : 'Add Record'}</button>
       `,
       onOpen: (modalEl) => {
+        const formEl = modalEl.querySelector('#expense-record-form');
         const saveBtn = modalEl.querySelector('#btn-save-expense');
-        if (saveBtn) {
-          saveBtn.onclick = () => {
-            item.spentBy = modalEl.querySelector('#edit-spent-by').value.trim() || item.spentBy;
-            item.category = modalEl.querySelector('#edit-category').value;
-            item.amount = modalEl.querySelector('#edit-amount').value.trim() || item.amount;
-            const parsedNum = parseFloat(item.amount.replace(/[^0-9.]/g, ''));
-            if (!isNaN(parsedNum)) item.numericAmount = parsedNum;
-            item.date = modalEl.querySelector('#edit-date').value.trim() || item.date;
-            item.file = modalEl.querySelector('#edit-file').value.trim() || item.file;
-            item.description = modalEl.querySelector('#edit-desc').value.trim() || '-';
+        const handleSave = () => {
+          if (formEl && !formEl.reportValidity()) return;
+          const recordIdVal = modalEl.querySelector('#edit-record-id').value.trim() || defaultRecId;
+          const spentByVal = modalEl.querySelector('#edit-spent-by').value.trim() || (isEdit ? item.spentBy : '-');
+          const categoryVal = modalEl.querySelector('#edit-category').value;
+          const amountRaw = modalEl.querySelector('#edit-amount').value;
+          const normalized = normalizeExpenseAmount(
+            amountRaw,
+            isEdit ? item.amount : '$0.00',
+            isEdit ? item.numericAmount : 0
+          );
+          const dateVal = modalEl.querySelector('#edit-date').value.trim() || initialDate;
+          const fileVal = modalEl.querySelector('#edit-file').value.trim() || (isEdit ? item.file : '-');
+          const descVal = modalEl.querySelector('#edit-desc').value.trim() || '-';
 
+          if (isEdit) {
+            item.recordId = recordIdVal;
+            item.spentBy = spentByVal;
+            item.category = categoryVal;
+            item.amount = normalized.amount;
+            item.numericAmount = normalized.numericAmount;
+            item.date = dateVal;
+            item.file = fileVal;
+            item.description = descVal;
             QrewUI.closeModal();
             renderTableRows();
             QrewUI.showToast(`Record updated for ${item.category} (${item.amount})`, 'success');
+          } else {
+            const newRecord = {
+              id: `exp_${Date.now()}`,
+              recordId: recordIdVal,
+              spentBy: spentByVal,
+              category: categoryVal,
+              amount: normalized.amount,
+              numericAmount: normalized.numericAmount,
+              date: dateVal,
+              file: fileVal,
+              description: descVal,
+              archived: false
+            };
+            expenses.push(newRecord);
+            QrewUI.closeModal();
+            if (currentTab === 'archived') {
+              switchTab('active');
+            } else {
+              renderTableRows();
+            }
+            QrewUI.showToast(`Added record ${newRecord.recordId} (${newRecord.spentBy} - ${newRecord.amount})`, 'success');
+          }
+        };
+
+        if (saveBtn) {
+          saveBtn.onclick = (e) => {
+            e.preventDefault();
+            handleSave();
+          };
+        }
+        if (formEl) {
+          formEl.onsubmit = (e) => {
+            e.preventDefault();
+            handleSave();
           };
         }
       }
     });
+  };
+
+  const openAddModal = () => openExpenseRecordModal(null);
+
+  // Edit Record Modal
+  const openEditModal = (id) => {
+    const item = expenses.find(e => e.id === id);
+    if (!item) return;
+    openExpenseRecordModal(item);
   };
 
   // Archive Record Handler
@@ -1944,6 +2090,9 @@
     const theadRow = document.querySelector('#expense-data-table thead tr');
     if (!theadRow) return;
     theadRow.innerHTML = buildTheadRowHtml();
+    const addRecordBtn = document.getElementById('btn-add-record');
+    if (addRecordBtn) addRecordBtn.onclick = () => openAddModal();
+
     renderTableRows();
     setupExcelColumnResizing();
     setupHeaderActions();
@@ -1954,6 +2103,17 @@
   const renderTablePage = () => {
     Qrew.dom.mainContent.innerHTML = `
       <div class="ui-table-container">
+        <!-- Top Action Bar Above View -->
+        <div class="ui-table-top-actions">
+          <button type="button" class="btn-add-record" id="btn-add-record" title="Add a new expense record">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            <span>Add Record</span>
+          </button>
+        </div>
+
         <!-- Top Toolbar: Left (Active Clients / Archived Segmented Capsule, Search Input, Stats Badge), Right (Sort By, View Columns) -->
         <div class="ui-table-toolbar">
           <div class="ui-toolbar-left">
@@ -2058,6 +2218,9 @@
       });
       ro.observe(tableWrapper);
     }
+
+    const addRecordBtn = document.getElementById('btn-add-record');
+    if (addRecordBtn) addRecordBtn.onclick = () => openAddModal();
 
     renderTableRows();
     setupExcelColumnResizing();
