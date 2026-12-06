@@ -242,7 +242,7 @@
   let currentTab = 'active'; // 'active' | 'archived'
   let viewMode = 'list'; // 'list' | 'tree' | 'folder'
   let groupBy = 'date'; // 'date' | 'spentBy' | 'category' | 'file' | 'amount'
-  let amountRange = { min: '', max: '' };
+  let amountSplitPoints = [];
   let expandedTree = { l1: null, l2: null, l3: null };
   let folderPath = [];
 
@@ -292,6 +292,84 @@
       };
     }
     return { year: 'Undated', monthIndex: -1, monthName: 'Undated', dayNum: -1, dateLabel: trimmed, timestamp: 0 };
+  };
+
+  const SPLIT_SEGMENT_COLORS = ['#9E5334', '#C97A53', '#6E5A82', '#3B7A62', '#B8843B', '#4F6D8A'];
+
+  const formatCompactCurrency = (val) => {
+    const isWhole = Math.abs(val - Math.round(val)) < 0.005;
+    return isWhole
+      ? `$${Math.round(val).toLocaleString('en-US')}`
+      : `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  const getAmountExtent = (rows) => {
+    if (!rows || rows.length === 0) return { minAmt: 0, maxAmt: 0 };
+    const amounts = rows.map(getNumericAmount);
+    return {
+      minAmt: Math.min(...amounts),
+      maxAmt: Math.max(...amounts)
+    };
+  };
+
+  const sanitizeSplitPoints = (points, minAmt, maxAmt) => {
+    if (maxAmt <= minAmt + 0.01) return [];
+    const valid = (points || [])
+      .map(n => Math.round(Number(n) * 100) / 100)
+      .filter(n => Number.isFinite(n) && n > minAmt + 0.001 && n < maxAmt - 0.001)
+      .sort((a, b) => a - b);
+    const deduped = [];
+    valid.forEach(val => {
+      if (deduped.length === 0 || Math.abs(val - deduped[deduped.length - 1]) >= 0.01) {
+        deduped.push(val);
+      }
+    });
+    return deduped;
+  };
+
+  const buildAmountSplitBuckets = (rows, splitPoints, amtDir = 'asc') => {
+    if (!rows || rows.length === 0) return [];
+    const { minAmt, maxAmt } = getAmountExtent(rows);
+    const splits = sanitizeSplitPoints(splitPoints, minAmt, maxAmt);
+    const bounds = [minAmt, ...splits, maxAmt];
+
+    const sortByAmount = (arr) => [...arr].sort((a, b) => {
+      const diff = getNumericAmount(a) - getNumericAmount(b);
+      return amtDir === 'desc' ? -diff : diff;
+    });
+
+    const result = [];
+    const intervalCount = bounds.length - 1;
+    for (let i = 0; i < intervalCount; i++) {
+      const start = bounds[i];
+      const end = bounds[i + 1];
+      const isFirst = i === 0;
+      const isLast = i === intervalCount - 1;
+
+      const matched = sortByAmount(rows.filter(item => {
+        const amt = getNumericAmount(item);
+        if (isFirst && isLast) return true;
+        if (isFirst) return amt <= end + 1e-6;
+        if (isLast) return amt > start + 1e-6;
+        return amt > start + 1e-6 && amt <= end + 1e-6;
+      }));
+
+      const label = (isFirst && isLast && Math.abs(maxAmt - minAmt) < 0.005)
+        ? formatCompactCurrency(minAmt)
+        : isFirst
+        ? `${formatCompactCurrency(minAmt)} – ${formatCompactCurrency(end)}`
+        : `> ${formatCompactCurrency(start)} – ${formatCompactCurrency(end)}`;
+
+      result.push({
+        key: `grp::amount::split::${i}::${start}::${end}`,
+        label,
+        recordCount: matched.length,
+        totalAmount: matched.reduce((acc, r) => acc + getNumericAmount(r), 0),
+        items: matched
+      });
+    }
+
+    return amtDir === 'desc' ? result.reverse() : result;
   };
 
   const formatTotalCurrency = (total) => {
@@ -388,62 +466,7 @@
 
     if (groupKey === 'amount') {
       const amtDir = (sortConfig && sortConfig.col === 'amount' && sortConfig.dir === 'desc') ? 'desc' : 'asc';
-      const minStr = String(amountRange.min || '').trim();
-      const maxStr = String(amountRange.max || '').trim();
-      const hasMin = minStr !== '' && !isNaN(Number(minStr));
-      const hasMax = maxStr !== '' && !isNaN(Number(maxStr));
-      const minVal = hasMin ? Number(minStr) : -Infinity;
-      const maxVal = hasMax ? Number(maxStr) : Infinity;
-
-      const sortByAmount = (arr) => [...arr].sort((a, b) => {
-        const diff = getNumericAmount(a) - getNumericAmount(b);
-        return amtDir === 'desc' ? -diff : diff;
-      });
-
-      if (hasMin || hasMax) {
-        const matched = sortByAmount(rows.filter(item => {
-          const amt = getNumericAmount(item);
-          return amt >= minVal && amt <= maxVal;
-        }));
-        if (matched.length === 0) return [];
-        const rangeLabel = (hasMin && hasMax)
-          ? `$${minVal.toLocaleString('en-US')} – $${maxVal.toLocaleString('en-US')}`
-          : hasMin
-          ? `$${minVal.toLocaleString('en-US')}+`
-          : `Up to $${maxVal.toLocaleString('en-US')}`;
-        const total = matched.reduce((acc, r) => acc + getNumericAmount(r), 0);
-        return [{
-          key: `grp::amount::custom::${minStr}::${maxStr}`,
-          label: rangeLabel,
-          recordCount: matched.length,
-          totalAmount: total,
-          items: matched
-        }];
-      }
-
-      const brackets = [
-        { key: 'grp::amount::under-150', label: 'Under $150', min: -Infinity, max: 149.9999 },
-        { key: 'grp::amount::150-499', label: '$150 – $499', min: 150, max: 499.9999 },
-        { key: 'grp::amount::500-plus', label: '$500+', min: 500, max: Infinity }
-      ];
-      const orderedBrackets = amtDir === 'desc' ? [...brackets].reverse() : brackets;
-
-      const result = [];
-      orderedBrackets.forEach(br => {
-        const items = sortByAmount(rows.filter(item => {
-          const amt = getNumericAmount(item);
-          return amt >= br.min && amt <= br.max;
-        }));
-        if (items.length === 0) return;
-        result.push({
-          key: br.key,
-          label: br.label,
-          recordCount: items.length,
-          totalAmount: items.reduce((acc, r) => acc + getNumericAmount(r), 0),
-          items
-        });
-      });
-      return result;
+      return buildAmountSplitBuckets(rows, amountSplitPoints, amtDir);
     }
 
     const groupMap = new Map();
@@ -1594,6 +1617,386 @@
     }
   };
 
+  const openAmountSplitModal = () => {
+    closeGroupByMenu();
+    const { list } = getFilteredExpenses();
+    const { minAmt, maxAmt } = getAmountExtent(list);
+    const span = Math.max(0, maxAmt - minAmt);
+    const canSplit = list.length > 0 && span > 1;
+    const recordAmounts = list.map(getNumericAmount);
+    let draftPoints = sanitizeSplitPoints(amountSplitPoints, minAmt, maxAmt);
+    let activeDragIdx = null;
+    let justDragged = false;
+    let inputHintMsg = '';
+
+    const toPercent = (val) => (span > 0 ? Math.max(0, Math.min(100, ((val - minAmt) / span) * 100)) : 0);
+
+    QrewUI.openModal({
+      title: 'Amount Folder Split Points',
+      bodyHtml: `
+        <div class="amount-split-modal-body" id="amount-split-modal">
+          <div class="amount-split-scroll">
+            <p class="amount-split-subtitle">
+            Click anywhere on the line below to add split points, drag markers to adjust values, or divide into equal folders. Each division creates a dedicated folder in Tree &amp; Folder views.
+          </p>
+          <div class="amount-split-summary-grid" id="split-summary-grid"></div>
+          ${!canSplit ? `
+            <div class="ui-nested-empty">
+              Add at least two records with different amounts (more than $1 apart) to configure split points.
+            </div>
+          ` : `
+            <div class="amount-pointline-card">
+              <div class="amount-pointline-stage">
+                <div class="amount-pointline-markers" id="split-pointline-markers"></div>
+                <div class="amount-pointline-hitarea" id="amount-pointline-hitarea" title="Click on the line to add a split point">
+                  <div class="amount-pointline-track" id="amount-pointline-track">
+                    <div class="amount-pointline-segments" id="split-pointline-segments"></div>
+                  </div>
+                </div>
+                <div class="amount-pointline-dots" aria-hidden="true">
+                  ${recordAmounts.map(amt => `<span class="amount-pointline-dot" style="left:${toPercent(amt)}%;"></span>`).join('')}
+                </div>
+                <div class="amount-pointline-scale">
+                  <span class="amount-pointline-tick is-start">${QrewUI.escapeHtml(formatCompactCurrency(minAmt))}</span>
+                  <span class="amount-pointline-tick" style="left:25%;">${QrewUI.escapeHtml(formatCompactCurrency(Math.round(minAmt + span * 0.25)))}</span>
+                  <span class="amount-pointline-tick" style="left:50%;">${QrewUI.escapeHtml(formatCompactCurrency(Math.round(minAmt + span * 0.5)))}</span>
+                  <span class="amount-pointline-tick" style="left:75%;">${QrewUI.escapeHtml(formatCompactCurrency(Math.round(minAmt + span * 0.75)))}</span>
+                  <span class="amount-pointline-tick is-end">${QrewUI.escapeHtml(formatCompactCurrency(maxAmt))}</span>
+                </div>
+              </div>
+            </div>
+            <div class="amount-split-controls-row">
+              <div class="amount-split-input-group">
+                <input
+                  type="number"
+                  step="any"
+                  class="form-input amount-split-input"
+                  id="split-point-input"
+                  placeholder="e.g. ${Math.round(minAmt + span * 0.3)}"
+                  min="${minAmt + 1}"
+                  max="${maxAmt - 1}"
+                >
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-add-split-point">+ Add Point</button>
+              </div>
+              <div class="amount-split-presets">
+                <button type="button" class="amount-split-preset-btn" data-parts="1">1 Folder</button>
+                <button type="button" class="amount-split-preset-btn" data-parts="2">2 Equal</button>
+                <button type="button" class="amount-split-preset-btn" data-parts="3">3 Equal</button>
+                <button type="button" class="amount-split-preset-btn" data-parts="4">4 Equal</button>
+              </div>
+            </div>
+            <div id="split-input-hint" style="display:none;font-size:12px;color:var(--status-danger,#DC2626);"></div>
+            <div class="amount-split-chips-row" id="split-point-chips"></div>
+            <div>
+              <div class="amount-split-preview-head" id="split-preview-head"></div>
+              <div class="amount-split-preview-list" id="split-folder-preview"></div>
+            </div>
+          `}
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-secondary" id="btn-reset-amount-splits" style="margin-right:auto;">Reset (1 Folder)</button>
+        <button type="button" class="btn btn-secondary" id="btn-cancel-amount-splits">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btn-apply-amount-splits">Apply Folders</button>
+      `,
+      onOpen: (overlayEl) => {
+        const trackEl = overlayEl.querySelector('#amount-pointline-track');
+        const hitAreaEl = overlayEl.querySelector('#amount-pointline-hitarea');
+        const markersEl = overlayEl.querySelector('#split-pointline-markers');
+        const segmentsEl = overlayEl.querySelector('#split-pointline-segments');
+        const summaryEl = overlayEl.querySelector('#split-summary-grid');
+        const chipsEl = overlayEl.querySelector('#split-point-chips');
+        const previewHeadEl = overlayEl.querySelector('#split-preview-head');
+        const previewListEl = overlayEl.querySelector('#split-folder-preview');
+        const inputEl = overlayEl.querySelector('#split-point-input');
+        const addBtn = overlayEl.querySelector('#btn-add-split-point');
+        const hintEl = overlayEl.querySelector('#split-input-hint');
+        const resetBtn = overlayEl.querySelector('#btn-reset-amount-splits');
+        const cancelBtn = overlayEl.querySelector('#btn-cancel-amount-splits');
+        const applyBtn = overlayEl.querySelector('#btn-apply-amount-splits');
+
+        const valueFromClientX = (clientX) => {
+          if (!trackEl || !canSplit) return null;
+          const rect = trackEl.getBoundingClientRect();
+          if (rect.width <= 0) return null;
+          const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+          const minValid = Math.ceil(minAmt + 1);
+          const maxValid = Math.floor(maxAmt - 1);
+          if (maxValid < minValid) return null;
+          return Math.max(minValid, Math.min(maxValid, Math.round(minAmt + frac * span)));
+        };
+
+        const renderDynamicSplitSections = () => {
+          if (summaryEl) {
+            summaryEl.innerHTML = `
+              <div class="amount-split-stat-card">
+                <span class="amount-split-stat-label">Amount Range</span>
+                <span class="amount-split-stat-val">${list.length === 0 ? '$0' : `${QrewUI.escapeHtml(formatCompactCurrency(minAmt))} – ${QrewUI.escapeHtml(formatCompactCurrency(maxAmt))}`}</span>
+              </div>
+              <div class="amount-split-stat-card">
+                <span class="amount-split-stat-label">Split Points</span>
+                <span class="amount-split-stat-val" id="split-summary-count">${draftPoints.length}</span>
+              </div>
+              <div class="amount-split-stat-card is-accent">
+                <span class="amount-split-stat-label">Folders Created</span>
+                <span class="amount-split-stat-val" id="split-summary-folders">${list.length === 0 ? 0 : draftPoints.length + 1}</span>
+              </div>
+            `;
+          }
+
+          if (hintEl) {
+            hintEl.style.display = inputHintMsg ? 'block' : 'none';
+            hintEl.textContent = inputHintMsg;
+          }
+
+          if (resetBtn) {
+            resetBtn.disabled = draftPoints.length === 0;
+          }
+
+          if (!canSplit) return;
+
+          if (segmentsEl) {
+            const bounds = [minAmt, ...draftPoints, maxAmt];
+            segmentsEl.innerHTML = bounds.slice(0, -1).map((start, idx) => {
+              const end = bounds[idx + 1];
+              const leftPct = toPercent(start);
+              const widthPct = Math.max(0.5, toPercent(end) - leftPct);
+              const color = SPLIT_SEGMENT_COLORS[idx % SPLIT_SEGMENT_COLORS.length];
+              return `<div class="amount-pointline-segment" style="left:${leftPct}%;width:${widthPct}%;background-color:${color};"></div>`;
+            }).join('');
+          }
+
+          if (markersEl) {
+            markersEl.innerHTML = draftPoints.map((pt, idx) => `
+              <div class="amount-pointline-marker ${activeDragIdx === idx ? 'is-dragging' : ''}" data-marker-idx="${idx}" data-split-val="${pt}" style="left:${toPercent(pt)}%;">
+                <div class="amount-pointline-pill">
+                  <span>${QrewUI.escapeHtml(formatCompactCurrency(pt))}</span>
+                  <button type="button" class="amount-pointline-pill-remove" data-remove-idx="${idx}" aria-label="Remove split at ${QrewUI.escapeHtml(formatCompactCurrency(pt))}">✕</button>
+                </div>
+                <div class="amount-pointline-stem"></div>
+                <div class="amount-pointline-knob"></div>
+              </div>
+            `).join('');
+
+            markersEl.querySelectorAll('.amount-pointline-pill-remove').forEach(btn => {
+              btn.onmousedown = (e) => e.stopPropagation();
+              btn.onclick = (e) => {
+                e.stopPropagation();
+                const idx = parseInt(btn.getAttribute('data-remove-idx') || '-1', 10);
+                if (idx >= 0) {
+                  draftPoints = draftPoints.filter((_, i) => i !== idx);
+                  inputHintMsg = '';
+                  renderDynamicSplitSections();
+                }
+              };
+            });
+
+            markersEl.querySelectorAll('.amount-pointline-marker').forEach(marker => {
+              marker.onclick = (e) => e.stopPropagation();
+              marker.onmousedown = (e) => {
+                if (e.target.closest('.amount-pointline-pill-remove')) return;
+                e.preventDefault();
+                e.stopPropagation();
+                activeDragIdx = parseInt(marker.getAttribute('data-marker-idx') || '-1', 10);
+                renderDynamicSplitSections();
+              };
+            });
+          }
+
+          if (chipsEl) {
+            if (draftPoints.length === 0) {
+              chipsEl.innerHTML = `<span class="amount-split-empty-note">No split points added — records stay in 1 combined folder (${QrewUI.escapeHtml(formatCompactCurrency(minAmt))} – ${QrewUI.escapeHtml(formatCompactCurrency(maxAmt))}).</span>`;
+            } else {
+              chipsEl.innerHTML = draftPoints.map((pt, idx) => `
+                <span class="amount-split-chip">
+                  <span>Split ${idx + 1}: ${QrewUI.escapeHtml(formatCompactCurrency(pt))}</span>
+                  <button type="button" data-chip-idx="${idx}" aria-label="Remove ${QrewUI.escapeHtml(formatCompactCurrency(pt))}">✕</button>
+                </span>
+              `).join('');
+              chipsEl.querySelectorAll('button[data-chip-idx]').forEach(btn => {
+                btn.onclick = () => {
+                  const idx = parseInt(btn.getAttribute('data-chip-idx') || '-1', 10);
+                  if (idx >= 0) {
+                    draftPoints = draftPoints.filter((_, i) => i !== idx);
+                    inputHintMsg = '';
+                    renderDynamicSplitSections();
+                  }
+                };
+              });
+            }
+          }
+
+          const previewBuckets = buildAmountSplitBuckets(list, draftPoints, 'asc');
+          if (previewHeadEl) {
+            previewHeadEl.textContent = `Resulting Folders (${previewBuckets.length})`;
+          }
+          if (previewListEl) {
+            previewListEl.innerHTML = previewBuckets.map((b, idx) => `
+              <div class="amount-split-preview-card">
+                <div class="amount-split-preview-top">
+                  <span class="amount-split-preview-swatch" style="background-color:${SPLIT_SEGMENT_COLORS[idx % SPLIT_SEGMENT_COLORS.length]};"></span>
+                  <span>${QrewUI.escapeHtml(b.label)}</span>
+                </div>
+                <div class="amount-split-preview-meta">
+                  <span>${b.recordCount} ${b.recordCount === 1 ? 'record' : 'records'}</span>
+                  <strong>${QrewUI.escapeHtml(formatTotalCurrency(b.totalAmount))}</strong>
+                </div>
+              </div>
+            `).join('');
+          }
+        };
+
+        const addPointValue = (rawVal) => {
+          if (!canSplit) return false;
+          const val = Math.round(Number(rawVal) * 100) / 100;
+          if (!Number.isFinite(val) || val <= minAmt + 0.001 || val >= maxAmt - 0.001) {
+            inputHintMsg = `Enter an amount strictly between ${formatCompactCurrency(minAmt)} and ${formatCompactCurrency(maxAmt)}.`;
+            renderDynamicSplitSections();
+            return false;
+          }
+          if (draftPoints.some(p => Math.abs(p - val) < 0.01)) {
+            inputHintMsg = `${formatCompactCurrency(val)} is already a split point.`;
+            renderDynamicSplitSections();
+            return false;
+          }
+          inputHintMsg = '';
+          draftPoints = sanitizeSplitPoints([...draftPoints, val], minAmt, maxAmt);
+          renderDynamicSplitSections();
+          return true;
+        };
+
+        const cleanupDrag = () => {
+          window.removeEventListener('mousemove', onWindowMouseMove);
+          window.removeEventListener('mouseup', onWindowMouseUp);
+        };
+
+        const onWindowMouseMove = (e) => {
+          const ov = document.getElementById('modal-overlay');
+          if (!ov || !ov.classList.contains('show')) {
+            cleanupDrag();
+            return;
+          }
+          if (activeDragIdx === null) return;
+          const nextVal = valueFromClientX(e.clientX);
+          if (nextVal === null) return;
+          justDragged = true;
+          const others = draftPoints.filter((_, idx) => idx !== activeDragIdx);
+          let resolved = nextVal;
+          while (others.some(p => Math.abs(p - resolved) < 1) && resolved < Math.floor(maxAmt - 1)) {
+            resolved += 1;
+          }
+          while (others.some(p => Math.abs(p - resolved) < 1) && resolved > Math.ceil(minAmt + 1)) {
+            resolved -= 1;
+          }
+          if (others.some(p => Math.abs(p - resolved) < 0.01)) return;
+          draftPoints = [...others, resolved].sort((a, b) => a - b);
+          activeDragIdx = draftPoints.indexOf(resolved);
+          renderDynamicSplitSections();
+        };
+
+        const onWindowMouseUp = () => {
+          if (activeDragIdx !== null) {
+            activeDragIdx = null;
+            renderDynamicSplitSections();
+            setTimeout(() => { justDragged = false; }, 60);
+          }
+          const ov = document.getElementById('modal-overlay');
+          if (!ov || !ov.classList.contains('show')) {
+            cleanupDrag();
+          }
+        };
+
+        window.addEventListener('mousemove', onWindowMouseMove);
+        window.addEventListener('mouseup', onWindowMouseUp);
+
+        if (hitAreaEl) {
+          hitAreaEl.onclick = (e) => {
+            if (justDragged) return;
+            if (e.target.closest('.amount-pointline-marker')) return;
+            const clickedVal = valueFromClientX(e.clientX);
+            if (clickedVal !== null) {
+              addPointValue(clickedVal);
+            }
+          };
+        }
+
+        if (addBtn && inputEl) {
+          const submitInput = () => {
+            const raw = inputEl.value.trim();
+            const parsed = Number(raw);
+            if (!raw || Number.isNaN(parsed)) {
+              inputHintMsg = 'Type a valid amount first.';
+              renderDynamicSplitSections();
+              return;
+            }
+            if (addPointValue(parsed)) {
+              inputEl.value = '';
+            }
+          };
+          addBtn.onclick = submitInput;
+          inputEl.onkeydown = (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submitInput();
+            }
+          };
+        }
+
+        overlayEl.querySelectorAll('.amount-split-preset-btn').forEach(btn => {
+          btn.onclick = () => {
+            const parts = parseInt(btn.getAttribute('data-parts') || '1', 10);
+            if (!canSplit || parts <= 1) {
+              draftPoints = [];
+            } else {
+              const pts = [];
+              for (let i = 1; i < parts; i++) {
+                pts.push(Math.round(minAmt + (span * i) / parts));
+              }
+              draftPoints = sanitizeSplitPoints(pts, minAmt, maxAmt);
+            }
+            inputHintMsg = '';
+            renderDynamicSplitSections();
+          };
+        });
+
+        if (resetBtn) {
+          resetBtn.onclick = () => {
+            draftPoints = [];
+            inputHintMsg = '';
+            renderDynamicSplitSections();
+          };
+        }
+        if (cancelBtn) {
+          cancelBtn.onclick = () => {
+            cleanupDrag();
+            QrewUI.closeModal();
+          };
+        }
+        if (applyBtn) {
+          applyBtn.onclick = () => {
+            cleanupDrag();
+            amountSplitPoints = [...draftPoints];
+            groupBy = 'amount';
+            expandedTree = { l1: null, l2: null, l3: null };
+            folderPath = [];
+            QrewUI.closeModal();
+            renderGroupByMenu();
+            renderTableRows();
+            QrewUI.showToast(
+              amountSplitPoints.length === 0
+                ? 'Amount grouped into 1 combined folder'
+                : `Created ${amountSplitPoints.length + 1} amount folders`,
+              'success'
+            );
+          };
+        }
+
+        renderDynamicSplitSections();
+      }
+    });
+  };
+
   // Render Group By Dropdown Items & Setup Click Handler
   const renderGroupByMenu = () => {
     const menu = document.getElementById('ui-groupby-menu');
@@ -1606,17 +2009,46 @@
 
     menu.innerHTML = GROUP_BY_OPTIONS.map(opt => {
       const isSelected = opt.id === groupBy;
+      const isAmountOpt = opt.id === 'amount';
+      const splitBadgeHtml = isAmountOpt && amountSplitPoints.length > 0
+        ? `<span class="groupby-split-badge">${amountSplitPoints.length + 1}</span>`
+        : '';
+      const editBtnHtml = isAmountOpt
+        ? `
+          <button type="button" class="groupby-edit-btn" id="btn-edit-amount-splits" title="Edit amount split points">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
+              <path d="m15 5 4 4"/>
+            </svg>
+            <span>Edit</span>
+          </button>
+        `
+        : '';
       return `
         <div class="sort-menu-item ${isSelected ? 'is-active' : ''}" data-groupby="${opt.id}">
-          <span class="sort-item-label">${QrewUI.escapeHtml(opt.label)}</span>
-          <span class="sort-item-check">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12"/>
-            </svg>
+          <span class="sort-item-label">
+            <span>${QrewUI.escapeHtml(opt.label)}</span>
+            ${splitBadgeHtml}
+          </span>
+          <span class="groupby-row-right">
+            ${editBtnHtml}
+            <span class="sort-item-check">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+            </span>
           </span>
         </div>
       `;
     }).join('');
+
+    const editSplitsBtn = menu.querySelector('#btn-edit-amount-splits');
+    if (editSplitsBtn) {
+      editSplitsBtn.onclick = (e) => {
+        e.stopPropagation();
+        openAmountSplitModal();
+      };
+    }
 
     menu.querySelectorAll('.sort-menu-item').forEach(el => {
       el.onclick = (e) => {
@@ -1624,13 +2056,6 @@
         const nextGroup = el.getAttribute('data-groupby');
         if (!nextGroup) return;
         groupBy = nextGroup;
-        if (nextGroup !== 'amount') {
-          amountRange = { min: '', max: '' };
-          const minInp = document.getElementById('amount-range-min');
-          const maxInp = document.getElementById('amount-range-max');
-          if (minInp) minInp.value = '';
-          if (maxInp) maxInp.value = '';
-        }
         expandedTree = { l1: null, l2: null, l3: null };
         folderPath = [];
         closeGroupByMenu();
@@ -1661,38 +2086,6 @@
         btn.setAttribute('aria-expanded', 'true');
       }
     };
-
-    const minInp = document.getElementById('amount-range-min');
-    const maxInp = document.getElementById('amount-range-max');
-    const clearBtn = document.getElementById('btn-clear-amount-range');
-
-    const onRangeInput = () => {
-      amountRange = {
-        min: minInp ? minInp.value : '',
-        max: maxInp ? maxInp.value : ''
-      };
-      expandedTree = { l1: null, l2: null, l3: null };
-      folderPath = [];
-      if (clearBtn) {
-        clearBtn.style.display = (amountRange.min.trim() || amountRange.max.trim()) ? 'inline-flex' : 'none';
-      }
-      renderTableRows();
-    };
-
-    if (minInp) minInp.oninput = onRangeInput;
-    if (maxInp) maxInp.oninput = onRangeInput;
-    if (clearBtn) {
-      clearBtn.onclick = (e) => {
-        e.stopPropagation();
-        if (minInp) minInp.value = '';
-        if (maxInp) maxInp.value = '';
-        amountRange = { min: '', max: '' };
-        expandedTree = { l1: null, l2: null, l3: null };
-        folderPath = [];
-        clearBtn.style.display = 'none';
-        renderTableRows();
-      };
-    }
   };
 
   const switchViewMode = (mode) => {
@@ -1700,16 +2093,9 @@
     viewMode = mode;
     sortConfig = { ...DEFAULT_SORT_CONFIG };
     groupBy = 'date';
-    amountRange = { min: '', max: '' };
+    amountSplitPoints = [];
     expandedTree = { l1: null, l2: null, l3: null };
     folderPath = [];
-
-    const minInp = document.getElementById('amount-range-min');
-    const maxInp = document.getElementById('amount-range-max');
-    const clearBtn = document.getElementById('btn-clear-amount-range');
-    if (minInp) minInp.value = '';
-    if (maxInp) maxInp.value = '';
-    if (clearBtn) clearBtn.style.display = 'none';
 
     closeSortMenu();
     closeViewMenu();
@@ -1846,6 +2232,9 @@
   };
 
   const buildNestedRecordsTableHtml = (items) => {
+    if (!items || items.length === 0) {
+      return '<div class="ui-nested-empty">No records in this amount range</div>';
+    }
     const thHtml = columnOrder.map(colId => {
       const colDef = TABLE_COLUMNS.find(c => c.id === colId);
       const label = colDef ? colDef.label : colId;
@@ -1961,12 +2350,6 @@
     `;
   };
 
-  const filterVisibleTreeNodes = (items, expandedKey) => {
-    if (!expandedKey) return items;
-    const match = items.filter(item => item.key === expandedKey);
-    return match.length > 0 ? match : items;
-  };
-
   const renderTreeViewContent = (treeEl, list, hasAnyFilter) => {
     if (list.length === 0) {
       treeEl.innerHTML = buildEmptyStateCardHtml(hasAnyFilter);
@@ -1978,32 +2361,8 @@
     }
 
     const groups = buildGroupedHierarchy(list, groupBy);
-    if (groups.length === 0) {
-      treeEl.innerHTML = `
-        <div class="ui-tree-empty-card">
-          <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No records in this amount range</div>
-          <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Adjust or clear the Min/Max amount range to view records</div>
-          <button class="btn btn-secondary btn-sm" id="btn-clear-range-tree">Clear Amount Range</button>
-        </div>
-      `;
-      const clr = treeEl.querySelector('#btn-clear-range-tree');
-      if (clr) {
-        clr.onclick = () => {
-          amountRange = { min: '', max: '' };
-          const minInp = document.getElementById('amount-range-min');
-          const maxInp = document.getElementById('amount-range-max');
-          const clearBtn = document.getElementById('btn-clear-amount-range');
-          if (minInp) minInp.value = '';
-          if (maxInp) maxInp.value = '';
-          if (clearBtn) clearBtn.style.display = 'none';
-          renderTableRows();
-        };
-      }
-      return;
-    }
 
-    const visibleL1Nodes = filterVisibleTreeNodes(groups, expandedTree.l1);
-    treeEl.innerHTML = visibleL1Nodes.map(node => {
+    treeEl.innerHTML = groups.map(node => {
       const isExpanded = expandedTree.l1 === node.key;
       const subCountLabel = node.subGroups
         ? `${node.subGroups.length} ${node.subGroups.length === 1 ? 'month' : 'months'} · ${node.recordCount} ${node.recordCount === 1 ? 'record' : 'records'}`
@@ -2012,17 +2371,15 @@
       let childrenHtml = '';
       if (isExpanded) {
         if (node.subGroups) {
-          const visibleL2Nodes = filterVisibleTreeNodes(node.subGroups, expandedTree.l2);
           childrenHtml = `
             <div class="ui-tree-children">
-              ${visibleL2Nodes.map(sub => {
+              ${node.subGroups.map(sub => {
                 const isSubExpanded = expandedTree.l2 === sub.key;
                 let daysHtml = '';
                 if (isSubExpanded) {
-                  const visibleL3Nodes = filterVisibleTreeNodes(sub.subDays, expandedTree.l3);
                   daysHtml = `
                     <div class="ui-tree-l3-children">
-                      ${visibleL3Nodes.map(day => {
+                      ${sub.subDays.map(day => {
                         const isDayExpanded = expandedTree.l3 === day.key;
                         return `
                           <div class="ui-tree-leaf-node-card" data-tree-key="${QrewUI.escapeHtml(day.key)}">
@@ -2133,29 +2490,6 @@
     }
 
     const groups = buildGroupedHierarchy(list, groupBy);
-    if (groups.length === 0) {
-      folderEl.innerHTML = `
-        <div class="ui-tree-empty-card">
-          <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No records in this amount range</div>
-          <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Adjust or clear the Min/Max amount range to view folders</div>
-          <button class="btn btn-secondary btn-sm" id="btn-clear-range-folder">Clear Amount Range</button>
-        </div>
-      `;
-      const clr = folderEl.querySelector('#btn-clear-range-folder');
-      if (clr) {
-        clr.onclick = () => {
-          amountRange = { min: '', max: '' };
-          const minInp = document.getElementById('amount-range-min');
-          const maxInp = document.getElementById('amount-range-max');
-          const clearBtn = document.getElementById('btn-clear-amount-range');
-          if (minInp) minInp.value = '';
-          if (maxInp) maxInp.value = '';
-          if (clearBtn) clearBtn.style.display = 'none';
-          renderTableRows();
-        };
-      }
-      return;
-    }
 
     const activeGroupByOpt = GROUP_BY_OPTIONS.find(o => o.id === groupBy);
     const rootLabel = activeGroupByOpt ? activeGroupByOpt.label : 'Date';
@@ -2300,13 +2634,7 @@
     bindRecordRowEvents(folderEl);
   };
 
-  // Render Table Rows with Multi-cell Filtering & Character Highlighting
-  const renderTableRows = () => {
-    const tbody = document.getElementById('expense-table-body');
-    const badge = document.getElementById('ui-table-badge');
-    const resetFiltersBtn = document.getElementById('btn-reset-filters');
-    if (!tbody) return;
-
+  const getFilteredExpenses = () => {
     // Filter by Active vs Archived Tab
     let list = expenses.filter(e => currentTab === 'active' ? !e.archived : e.archived);
 
@@ -2416,7 +2744,6 @@
       });
     }
 
-    // Check if any filter is active
     const hasAnyFilter = Boolean(
       activeCellFilters.recordId ||
       activeCellFilters.spentBy ||
@@ -2433,6 +2760,18 @@
       Object.values(emptyFilters).some(Boolean) ||
       searchQuery
     );
+
+    return { list, hasAnyFilter };
+  };
+
+  // Render Table Rows with Multi-cell Filtering & Character Highlighting
+  const renderTableRows = () => {
+    const tbody = document.getElementById('expense-table-body');
+    const badge = document.getElementById('ui-table-badge');
+    const resetFiltersBtn = document.getElementById('btn-reset-filters');
+    if (!tbody) return;
+
+    const { list, hasAnyFilter } = getFilteredExpenses();
 
     if (resetFiltersBtn) {
       resetFiltersBtn.style.display = hasAnyFilter ? 'inline-flex' : 'none';
@@ -2458,14 +2797,10 @@
     const treeEl = document.getElementById('expense-tree-view');
     const folderEl = document.getElementById('expense-folder-view');
     const groupByControls = document.getElementById('ui-groupby-controls');
-    const rangeWrap = document.getElementById('ui-amount-range-wrap');
 
     const isGroupMode = viewMode === 'tree' || viewMode === 'folder';
     if (groupByControls) {
       groupByControls.style.display = isGroupMode ? 'inline-flex' : 'none';
-    }
-    if (rangeWrap) {
-      rangeWrap.style.display = (isGroupMode && groupBy === 'amount') ? 'inline-flex' : 'none';
     }
     if (listWrapper) listWrapper.style.display = viewMode === 'list' ? 'block' : 'none';
     if (treeEl) treeEl.style.display = viewMode === 'tree' ? 'flex' : 'none';
@@ -2893,7 +3228,7 @@
     viewMode = 'list';
     sortConfig = { ...DEFAULT_SORT_CONFIG };
     groupBy = 'date';
-    amountRange = { min: '', max: '' };
+    amountSplitPoints = [];
     expandedTree = { l1: null, l2: null, l3: null };
     folderPath = [];
 
@@ -2994,14 +3329,6 @@
           </div>
 
           <div class="ui-groupby-controls" id="ui-groupby-controls" style="display:${(viewMode === 'tree' || viewMode === 'folder') ? 'inline-flex' : 'none'};">
-            <div class="ui-amount-range-wrap" id="ui-amount-range-wrap" style="display:${groupBy === 'amount' ? 'inline-flex' : 'none'};">
-              <span class="amount-range-label">Range:</span>
-              <input type="number" step="any" class="amount-range-input" id="amount-range-min" placeholder="Min $" value="${QrewUI.escapeHtml(amountRange.min)}">
-              <span class="amount-range-sep">–</span>
-              <input type="number" step="any" class="amount-range-input" id="amount-range-max" placeholder="Max $" value="${QrewUI.escapeHtml(amountRange.max)}">
-              <button type="button" class="amount-range-clear-btn" id="btn-clear-amount-range" title="Clear amount range" style="display:${(amountRange.min || amountRange.max) ? 'inline-flex' : 'none'};">✕</button>
-            </div>
-
             <div class="ui-groupby-dropdown-wrap" id="ui-groupby-dropdown-wrap">
               <span class="sort-by-label">Group by:</span>
               <button type="button" class="btn-sort-toggle" id="btn-groupby-toggle" aria-expanded="false" title="Group records">

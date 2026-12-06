@@ -224,6 +224,92 @@ function getNumericAmount(item: ExpenseRecord): number {
   return parseFloat(String(item.amount || "").replace(/[^0-9.]/g, "")) || 0;
 }
 
+function formatCompactCurrency(val: number): string {
+  const isWhole = Math.abs(val - Math.round(val)) < 0.005;
+  return isWhole
+    ? `$${Math.round(val).toLocaleString("en-US")}`
+    : `$${val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+const SPLIT_SEGMENT_COLORS = ["#9E5334", "#C97A53", "#6E5A82", "#3B7A62", "#B8843B", "#4F6D8A"];
+
+function getAmountExtent(rows: ExpenseRecord[]): { minAmt: number; maxAmt: number } {
+  if (rows.length === 0) return { minAmt: 0, maxAmt: 0 };
+  const amounts = rows.map(getNumericAmount);
+  return {
+    minAmt: Math.min(...amounts),
+    maxAmt: Math.max(...amounts),
+  };
+}
+
+function sanitizeSplitPoints(points: number[], minAmt: number, maxAmt: number): number[] {
+  if (maxAmt <= minAmt + 0.01) return [];
+  const valid = points
+    .map((n) => Math.round(Number(n) * 100) / 100)
+    .filter((n) => Number.isFinite(n) && n > minAmt + 0.001 && n < maxAmt - 0.001)
+    .sort((a, b) => a - b);
+  const deduped: number[] = [];
+  for (const val of valid) {
+    if (deduped.length === 0 || Math.abs(val - deduped[deduped.length - 1]) >= 0.01) {
+      deduped.push(val);
+    }
+  }
+  return deduped;
+}
+
+function buildAmountSplitBuckets(
+  rows: ExpenseRecord[],
+  splitPoints: number[],
+  amtDir: "asc" | "desc"
+): HierarchyGroupNode[] {
+  if (rows.length === 0) return [];
+  const { minAmt, maxAmt } = getAmountExtent(rows);
+  const splits = sanitizeSplitPoints(splitPoints, minAmt, maxAmt);
+  const bounds = [minAmt, ...splits, maxAmt];
+
+  const sortByAmount = (arr: ExpenseRecord[]) =>
+    [...arr].sort((a, b) => {
+      const diff = getNumericAmount(a) - getNumericAmount(b);
+      return amtDir === "desc" ? -diff : diff;
+    });
+
+  const result: HierarchyGroupNode[] = [];
+  const intervalCount = bounds.length - 1;
+  for (let i = 0; i < intervalCount; i++) {
+    const start = bounds[i];
+    const end = bounds[i + 1];
+    const isFirst = i === 0;
+    const isLast = i === intervalCount - 1;
+
+    const matched = sortByAmount(
+      rows.filter((item) => {
+        const amt = getNumericAmount(item);
+        if (isFirst && isLast) return true;
+        if (isFirst) return amt <= end + 1e-6;
+        if (isLast) return amt > start + 1e-6;
+        return amt > start + 1e-6 && amt <= end + 1e-6;
+      })
+    );
+
+    const label =
+      isFirst && isLast && Math.abs(maxAmt - minAmt) < 0.005
+        ? formatCompactCurrency(minAmt)
+        : isFirst
+        ? `${formatCompactCurrency(minAmt)} – ${formatCompactCurrency(end)}`
+        : `> ${formatCompactCurrency(start)} – ${formatCompactCurrency(end)}`;
+
+    result.push({
+      key: `grp::amount::split::${i}::${start}::${end}`,
+      label,
+      recordCount: matched.length,
+      totalAmount: matched.reduce((acc, r) => acc + getNumericAmount(r), 0),
+      items: matched,
+    });
+  }
+
+  return amtDir === "desc" ? result.reverse() : result;
+}
+
 function formatTotalCurrency(total: number): string {
   return `$${total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
@@ -232,7 +318,7 @@ function buildGroupedHierarchy(
   rows: ExpenseRecord[],
   groupBy: GroupByKey,
   sortConfig: { col: ColKey; dir: "asc" | "desc" } | null,
-  amountRange: { min: string; max: string }
+  amountSplitPoints: number[]
 ): HierarchyGroupNode[] {
   if (groupBy === "date") {
     const dateDir: "asc" | "desc" = sortConfig?.col === "date" ? sortConfig.dir : "asc";
@@ -342,70 +428,7 @@ function buildGroupedHierarchy(
 
   if (groupBy === "amount") {
     const amtDir: "asc" | "desc" = sortConfig?.col === "amount" && sortConfig.dir === "desc" ? "desc" : "asc";
-    const minStr = amountRange.min.trim();
-    const maxStr = amountRange.max.trim();
-    const hasMin = minStr !== "" && !Number.isNaN(Number(minStr));
-    const hasMax = maxStr !== "" && !Number.isNaN(Number(maxStr));
-    const minVal = hasMin ? Number(minStr) : -Infinity;
-    const maxVal = hasMax ? Number(maxStr) : Infinity;
-
-    const sortByAmount = (arr: ExpenseRecord[]) =>
-      [...arr].sort((a, b) => {
-        const diff = getNumericAmount(a) - getNumericAmount(b);
-        return amtDir === "desc" ? -diff : diff;
-      });
-
-    if (hasMin || hasMax) {
-      const matched = sortByAmount(
-        rows.filter((item) => {
-          const amt = getNumericAmount(item);
-          return amt >= minVal && amt <= maxVal;
-        })
-      );
-      if (matched.length === 0) return [];
-      const rangeLabel =
-        hasMin && hasMax
-          ? `$${minVal.toLocaleString("en-US")} – $${maxVal.toLocaleString("en-US")}`
-          : hasMin
-          ? `$${minVal.toLocaleString("en-US")}+`
-          : `Up to $${maxVal.toLocaleString("en-US")}`;
-      const total = matched.reduce((acc, r) => acc + getNumericAmount(r), 0);
-      return [
-        {
-          key: `grp::amount::custom::${minStr}::${maxStr}`,
-          label: rangeLabel,
-          recordCount: matched.length,
-          totalAmount: total,
-          items: matched,
-        },
-      ];
-    }
-
-    const brackets = [
-      { key: "grp::amount::under-150", label: "Under $150", min: -Infinity, max: 149.9999 },
-      { key: "grp::amount::150-499", label: "$150 – $499", min: 150, max: 499.9999 },
-      { key: "grp::amount::500-plus", label: "$500+", min: 500, max: Infinity },
-    ];
-    const orderedBrackets = amtDir === "desc" ? [...brackets].reverse() : brackets;
-
-    const result: HierarchyGroupNode[] = [];
-    for (const br of orderedBrackets) {
-      const items = sortByAmount(
-        rows.filter((item) => {
-          const amt = getNumericAmount(item);
-          return amt >= br.min && amt <= br.max;
-        })
-      );
-      if (items.length === 0) continue;
-      result.push({
-        key: br.key,
-        label: br.label,
-        recordCount: items.length,
-        totalAmount: items.reduce((acc, r) => acc + getNumericAmount(r), 0),
-        items,
-      });
-    }
-    return result;
+    return buildAmountSplitBuckets(rows, amountSplitPoints, amtDir);
   }
 
   const groupMap = new Map<string, { label: string; isEmpty: boolean; totalAmount: number; items: ExpenseRecord[] }>();
@@ -652,6 +675,398 @@ function ExpenseRecordForm({
   );
 }
 
+function AmountSplitModalContent({
+  rows,
+  initialPoints,
+  onCancel,
+  onApply,
+}: {
+  rows: ExpenseRecord[];
+  initialPoints: number[];
+  onCancel: () => void;
+  onApply: (nextPoints: number[]) => void;
+}) {
+  const { minAmt, maxAmt } = useMemo(() => getAmountExtent(rows), [rows]);
+  const span = Math.max(0, maxAmt - minAmt);
+  const canSplit = rows.length > 0 && span > 1;
+
+  const [draftPoints, setDraftPoints] = useState<number[]>(() => sanitizeSplitPoints(initialPoints, minAmt, maxAmt));
+  const [pointInput, setPointInput] = useState("");
+  const [inputHint, setInputHint] = useState<string | null>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const justDraggedRef = useRef(false);
+
+  const recordAmounts = useMemo(() => rows.map(getNumericAmount), [rows]);
+  const previewBuckets = useMemo(() => buildAmountSplitBuckets(rows, draftPoints, "asc"), [rows, draftPoints]);
+
+  const toPercent = (val: number) => (span > 0 ? Math.max(0, Math.min(100, ((val - minAmt) / span) * 100)) : 0);
+
+  const valueFromClientX = useCallback(
+    (clientX: number): number | null => {
+      const track = trackRef.current;
+      if (!track || !canSplit) return null;
+      const rect = track.getBoundingClientRect();
+      if (rect.width <= 0) return null;
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const minValid = Math.ceil(minAmt + 1);
+      const maxValid = Math.floor(maxAmt - 1);
+      if (maxValid < minValid) return null;
+      return Math.max(minValid, Math.min(maxValid, Math.round(minAmt + frac * span)));
+    },
+    [canSplit, minAmt, maxAmt, span]
+  );
+
+  useEffect(() => {
+    if (dragIdx === null) return;
+
+    const handleMove = (e: MouseEvent) => {
+      const nextVal = valueFromClientX(e.clientX);
+      if (nextVal === null) return;
+      justDraggedRef.current = true;
+      setDraftPoints((prev) => {
+        const current = prev[dragIdx];
+        if (current === undefined) return prev;
+        let resolved = nextVal;
+        const others = prev.filter((_, idx) => idx !== dragIdx);
+        while (others.some((p) => Math.abs(p - resolved) < 1) && resolved < Math.floor(maxAmt - 1)) {
+          resolved += 1;
+        }
+        while (others.some((p) => Math.abs(p - resolved) < 1) && resolved > Math.ceil(minAmt + 1)) {
+          resolved -= 1;
+        }
+        if (others.some((p) => Math.abs(p - resolved) < 0.01)) return prev;
+        const updated = [...others, resolved].sort((a, b) => a - b);
+        const newIdx = updated.indexOf(resolved);
+        if (newIdx !== -1 && newIdx !== dragIdx) {
+          setDragIdx(newIdx);
+        }
+        return updated;
+      });
+    };
+
+    const handleUp = () => {
+      setDragIdx(null);
+      setTimeout(() => {
+        justDraggedRef.current = false;
+      }, 60);
+    };
+
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }, [dragIdx, valueFromClientX, minAmt, maxAmt]);
+
+  const addPointValue = (rawVal: number) => {
+    if (!canSplit) return;
+    const val = Math.round(rawVal * 100) / 100;
+    if (!Number.isFinite(val) || val <= minAmt + 0.001 || val >= maxAmt - 0.001) {
+      setInputHint(`Enter an amount strictly between ${formatCompactCurrency(minAmt)} and ${formatCompactCurrency(maxAmt)}.`);
+      return;
+    }
+    if (draftPoints.some((p) => Math.abs(p - val) < 0.01)) {
+      setInputHint(`${formatCompactCurrency(val)} is already a split point.`);
+      return;
+    }
+    setInputHint(null);
+    setDraftPoints((prev) => sanitizeSplitPoints([...prev, val], minAmt, maxAmt));
+  };
+
+  const applyEqualParts = (parts: number) => {
+    if (!canSplit || parts <= 1) {
+      setDraftPoints([]);
+      setInputHint(null);
+      return;
+    }
+    const pts: number[] = [];
+    for (let i = 1; i < parts; i++) {
+      pts.push(Math.round(minAmt + (span * i) / parts));
+    }
+    setDraftPoints(sanitizeSplitPoints(pts, minAmt, maxAmt));
+    setInputHint(null);
+  };
+
+  const bounds = [minAmt, ...draftPoints, maxAmt];
+
+  return (
+    <div className="amount-split-modal-body" id="amount-split-modal">
+      <div className="amount-split-scroll">
+        <p className="amount-split-subtitle">
+        Click anywhere on the line below to add split points, drag markers to adjust values, or divide into equal folders. Each division creates a dedicated folder in Tree &amp; Folder views.
+      </p>
+
+      <div className="amount-split-summary-grid">
+        <div className="amount-split-stat-card">
+          <span className="amount-split-stat-label">Amount Range</span>
+          <span className="amount-split-stat-val">
+            {rows.length === 0 ? "$0" : `${formatCompactCurrency(minAmt)} – ${formatCompactCurrency(maxAmt)}`}
+          </span>
+        </div>
+        <div className="amount-split-stat-card">
+          <span className="amount-split-stat-label">Split Points</span>
+          <span className="amount-split-stat-val" id="split-summary-count">
+            {draftPoints.length}
+          </span>
+        </div>
+        <div className="amount-split-stat-card is-accent">
+          <span className="amount-split-stat-label">Folders Created</span>
+          <span className="amount-split-stat-val" id="split-summary-folders">
+            {rows.length === 0 ? 0 : draftPoints.length + 1}
+          </span>
+        </div>
+      </div>
+
+      {!canSplit ? (
+        <div className="ui-nested-empty">
+          Add at least two records with different amounts (more than $1 apart) to configure split points.
+        </div>
+      ) : (
+        <>
+          <div className="amount-pointline-card">
+            <div className="amount-pointline-stage">
+              <div className="amount-pointline-markers">
+                {draftPoints.map((pt, idx) => (
+                  <div
+                    key={`${pt}-${idx}`}
+                    className={`amount-pointline-marker${dragIdx === idx ? " is-dragging" : ""}`}
+                    data-split-val={pt}
+                    style={{ left: `${toPercent(pt)}%` }}
+                    onMouseDown={(e) => {
+                      if ((e.target as HTMLElement).closest(".amount-pointline-pill-remove")) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setDragIdx(idx);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="amount-pointline-pill">
+                      <span>{formatCompactCurrency(pt)}</span>
+                      <button
+                        type="button"
+                        className="amount-pointline-pill-remove"
+                        aria-label={`Remove split at ${formatCompactCurrency(pt)}`}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDraftPoints((prev) => prev.filter((_, i) => i !== idx));
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="amount-pointline-stem" />
+                    <div className="amount-pointline-knob" />
+                  </div>
+                ))}
+              </div>
+
+              <div
+                className="amount-pointline-hitarea"
+                id="amount-pointline-hitarea"
+                title="Click on the line to add a split point"
+                onClick={(e) => {
+                  if (justDraggedRef.current) return;
+                  if ((e.target as HTMLElement).closest(".amount-pointline-marker")) return;
+                  const clickedVal = valueFromClientX(e.clientX);
+                  if (clickedVal !== null) {
+                    addPointValue(clickedVal);
+                  }
+                }}
+              >
+                <div className="amount-pointline-track" ref={trackRef} id="amount-pointline-track">
+                  <div className="amount-pointline-segments">
+                    {bounds.slice(0, -1).map((start, idx) => {
+                      const end = bounds[idx + 1];
+                      const leftPct = toPercent(start);
+                      const widthPct = Math.max(0.5, toPercent(end) - leftPct);
+                      return (
+                        <div
+                          key={idx}
+                          className="amount-pointline-segment"
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${widthPct}%`,
+                            backgroundColor: SPLIT_SEGMENT_COLORS[idx % SPLIT_SEGMENT_COLORS.length],
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="amount-pointline-dots" aria-hidden="true">
+                {recordAmounts.map((amt, idx) => (
+                  <span key={idx} className="amount-pointline-dot" style={{ left: `${toPercent(amt)}%` }} />
+                ))}
+              </div>
+
+              <div className="amount-pointline-scale">
+                <span className="amount-pointline-tick is-start">{formatCompactCurrency(minAmt)}</span>
+                <span className="amount-pointline-tick" style={{ left: "25%" }}>
+                  {formatCompactCurrency(Math.round(minAmt + span * 0.25))}
+                </span>
+                <span className="amount-pointline-tick" style={{ left: "50%" }}>
+                  {formatCompactCurrency(Math.round(minAmt + span * 0.5))}
+                </span>
+                <span className="amount-pointline-tick" style={{ left: "75%" }}>
+                  {formatCompactCurrency(Math.round(minAmt + span * 0.75))}
+                </span>
+                <span className="amount-pointline-tick is-end">{formatCompactCurrency(maxAmt)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="amount-split-controls-row">
+            <div className="amount-split-input-group">
+              <input
+                type="number"
+                step="any"
+                className="form-input amount-split-input"
+                id="split-point-input"
+                placeholder={`e.g. ${Math.round(minAmt + span * 0.3)}`}
+                min={minAmt + 1}
+                max={maxAmt - 1}
+                value={pointInput}
+                onChange={(e) => {
+                  setPointInput(e.target.value);
+                  if (inputHint) setInputHint(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const parsed = Number(pointInput.trim());
+                    if (!pointInput.trim() || Number.isNaN(parsed)) {
+                      setInputHint("Type a valid amount first.");
+                      return;
+                    }
+                    addPointValue(parsed);
+                    if (Number.isFinite(parsed) && parsed > minAmt && parsed < maxAmt) {
+                      setPointInput("");
+                    }
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                id="btn-add-split-point"
+                onClick={() => {
+                  const parsed = Number(pointInput.trim());
+                  if (!pointInput.trim() || Number.isNaN(parsed)) {
+                    setInputHint("Type a valid amount first.");
+                    return;
+                  }
+                  addPointValue(parsed);
+                  if (Number.isFinite(parsed) && parsed > minAmt && parsed < maxAmt && !draftPoints.some((p) => Math.abs(p - parsed) < 0.01)) {
+                    setPointInput("");
+                  }
+                }}
+              >
+                + Add Point
+              </button>
+            </div>
+
+            <div className="amount-split-presets">
+              <button type="button" className="amount-split-preset-btn" onClick={() => applyEqualParts(1)}>
+                1 Folder
+              </button>
+              <button type="button" className="amount-split-preset-btn" onClick={() => applyEqualParts(2)}>
+                2 Equal
+              </button>
+              <button type="button" className="amount-split-preset-btn" onClick={() => applyEqualParts(3)}>
+                3 Equal
+              </button>
+              <button type="button" className="amount-split-preset-btn" onClick={() => applyEqualParts(4)}>
+                4 Equal
+              </button>
+            </div>
+          </div>
+
+          {inputHint ? <div style={{ fontSize: "12px", color: "var(--status-danger, #DC2626)" }}>{inputHint}</div> : null}
+
+          <div className="amount-split-chips-row" id="split-point-chips">
+            {draftPoints.length === 0 ? (
+              <span className="amount-split-empty-note">
+                No split points added — records stay in 1 combined folder ({formatCompactCurrency(minAmt)} – {formatCompactCurrency(maxAmt)}).
+              </span>
+            ) : (
+              draftPoints.map((pt, idx) => (
+                <span key={`${pt}-${idx}`} className="amount-split-chip">
+                  <span>Split {idx + 1}: {formatCompactCurrency(pt)}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${formatCompactCurrency(pt)}`}
+                    onClick={() => setDraftPoints((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+
+          <div>
+            <div className="amount-split-preview-head">Resulting Folders ({previewBuckets.length})</div>
+            <div className="amount-split-preview-list" id="split-folder-preview">
+              {previewBuckets.map((b, idx) => (
+                <div key={b.key} className="amount-split-preview-card">
+                  <div className="amount-split-preview-top">
+                    <span
+                      className="amount-split-preview-swatch"
+                      style={{ backgroundColor: SPLIT_SEGMENT_COLORS[idx % SPLIT_SEGMENT_COLORS.length] }}
+                    />
+                    <span>{b.label}</span>
+                  </div>
+                  <div className="amount-split-preview-meta">
+                    <span>
+                      {b.recordCount} {b.recordCount === 1 ? "record" : "records"}
+                    </span>
+                    <strong>{formatTotalCurrency(b.totalAmount)}</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+      </div>
+
+      <div className="modal-footer" style={{ padding: "14px 20px", flexShrink: 0, justifyContent: "space-between" }}>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          id="btn-reset-amount-splits"
+          disabled={draftPoints.length === 0}
+          onClick={() => {
+            setDraftPoints([]);
+            setInputHint(null);
+          }}
+        >
+          Reset (1 Folder)
+        </button>
+        <div style={{ display: "inline-flex", gap: "8px" }}>
+          <button type="button" className="btn btn-secondary" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            id="btn-apply-amount-splits"
+            onClick={() => onApply(draftPoints)}
+          >
+            Apply Folders
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function UiComponentsTableView() {
   const { openModal, closeModal, confirmDialog, showToast } = useUiFeedback();
 
@@ -725,7 +1140,7 @@ export function UiComponentsTableView() {
   }>({ open: false, focusCol: null, anchorKey: null, style: {} });
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [groupBy, setGroupBy] = useState<GroupByKey>("date");
-  const [amountRange, setAmountRange] = useState<{ min: string; max: string }>({ min: "", max: "" });
+  const [amountSplitPoints, setAmountSplitPoints] = useState<number[]>([]);
   const [groupByMenuOpen, setGroupByMenuOpen] = useState(false);
   const [expandedTree, setExpandedTree] = useState<{ l1: string | null; l2: string | null; l3: string | null }>({
     l1: null,
@@ -1263,30 +1678,50 @@ export function UiComponentsTableView() {
   const totalCount = currentTab === "active" ? activeCount : archivedCount;
   const tabName = currentTab === "active" ? "active" : "archived";
   const groupedHierarchy = useMemo(
-    () => buildGroupedHierarchy(list, groupBy, sortConfig, amountRange),
-    [list, groupBy, sortConfig, amountRange]
+    () => buildGroupedHierarchy(list, groupBy, sortConfig, amountSplitPoints),
+    [list, groupBy, sortConfig, amountSplitPoints]
   );
   const activeGroupByLabel = GROUP_BY_OPTIONS.find((g) => g.id === groupBy)?.label || "Date";
-  const hasAmountRange = Boolean(amountRange.min.trim() || amountRange.max.trim());
+
+  const openAmountSplitModal = () => {
+    setGroupByMenuOpen(false);
+    openModal({
+      title: "Amount Folder Split Points",
+      body: (
+        <AmountSplitModalContent
+          rows={list}
+          initialPoints={amountSplitPoints}
+          onCancel={closeModal}
+          onApply={(nextPoints) => {
+            setAmountSplitPoints(nextPoints);
+            setGroupBy("amount");
+            setExpandedTree({ l1: null, l2: null, l3: null });
+            setFolderPath([]);
+            closeModal();
+            showToast(
+              nextPoints.length === 0
+                ? "Amount grouped into 1 combined folder"
+                : `Created ${nextPoints.length + 1} amount folders`,
+              "success"
+            );
+          }}
+        />
+      ),
+    });
+  };
 
   const switchViewMode = (nextMode: ViewMode) => {
     if (nextMode === viewMode) return;
     setViewMode(nextMode);
     setSortConfig({ ...DEFAULT_SORT_CONFIG });
     setGroupBy("date");
-    setAmountRange({ min: "", max: "" });
+    setAmountSplitPoints([]);
     setExpandedTree({ l1: null, l2: null, l3: null });
     setFolderPath([]);
     setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
     setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
     setViewMenuOpen(false);
     setGroupByMenuOpen(false);
-  };
-
-  const filterVisibleTreeNodes = <T extends { key: string }>(items: T[], expandedKey: string | null): T[] => {
-    if (!expandedKey) return items;
-    const match = items.filter((item) => item.key === expandedKey);
-    return match.length > 0 ? match : items;
   };
 
   const toggleTreeLevel = (level: 1 | 2 | 3, key: string) => {
@@ -1486,25 +1921,28 @@ export function UiComponentsTableView() {
     </tr>
   );
 
-  const renderNestedRecordsTable = (rows: ExpenseRecord[]) => (
-    <table className="ui-data-table ui-nested-table">
-      <thead>
-        <tr>
-          {orderedColumns.map((col) => {
-            if (!columnVisibility[col.id]) return null;
-            return (
-              <th key={col.id} data-col={col.id}>
-                <div className="th-header-inner">
-                  <span className="th-title-text">{col.label}</span>
-                </div>
-              </th>
-            );
-          })}
-        </tr>
-      </thead>
-      <tbody>{rows.map((item) => renderRecordRow(item))}</tbody>
-    </table>
-  );
+  const renderNestedRecordsTable = (rows: ExpenseRecord[]) =>
+    rows.length === 0 ? (
+      <div className="ui-nested-empty">No records in this amount range</div>
+    ) : (
+      <table className="ui-data-table ui-nested-table">
+        <thead>
+          <tr>
+            {orderedColumns.map((col) => {
+              if (!columnVisibility[col.id]) return null;
+              return (
+                <th key={col.id} data-col={col.id}>
+                  <div className="th-header-inner">
+                    <span className="th-title-text">{col.label}</span>
+                  </div>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>{rows.map((item) => renderRecordRow(item))}</tbody>
+      </table>
+    );
 
   const renderEmptyStateCard = () =>
     currentTab === "archived" && !hasAnyFilter ? (
@@ -1962,56 +2400,6 @@ export function UiComponentsTableView() {
 
         {viewMode === "tree" || viewMode === "folder" ? (
           <div className="ui-groupby-controls">
-            {groupBy === "amount" ? (
-              <div className="ui-amount-range-wrap" id="ui-amount-range-wrap">
-                <span className="amount-range-label">Range:</span>
-                <input
-                  type="number"
-                  step="any"
-                  className="amount-range-input"
-                  id="amount-range-min"
-                  placeholder="Min $"
-                  value={amountRange.min}
-                  onChange={(e) => {
-                    const nextMin = e.target.value;
-                    setAmountRange((prev) => ({ ...prev, min: nextMin }));
-                    setExpandedTree({ l1: null, l2: null, l3: null });
-                    setFolderPath([]);
-                  }}
-                />
-                <span className="amount-range-sep">–</span>
-                <input
-                  type="number"
-                  step="any"
-                  className="amount-range-input"
-                  id="amount-range-max"
-                  placeholder="Max $"
-                  value={amountRange.max}
-                  onChange={(e) => {
-                    const nextMax = e.target.value;
-                    setAmountRange((prev) => ({ ...prev, max: nextMax }));
-                    setExpandedTree({ l1: null, l2: null, l3: null });
-                    setFolderPath([]);
-                  }}
-                />
-                {hasAmountRange ? (
-                  <button
-                    type="button"
-                    className="amount-range-clear-btn"
-                    id="btn-clear-amount-range"
-                    title="Clear amount range"
-                    onClick={() => {
-                      setAmountRange({ min: "", max: "" });
-                      setExpandedTree({ l1: null, l2: null, l3: null });
-                      setFolderPath([]);
-                    }}
-                  >
-                    ✕
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-
             <div className="ui-groupby-dropdown-wrap" ref={groupByWrapRef}>
               <span className="sort-by-label">Group by:</span>
               <button
@@ -2037,6 +2425,7 @@ export function UiComponentsTableView() {
               <div className={`ui-groupby-menu${groupByMenuOpen ? " is-open" : ""}`} id="ui-groupby-menu">
                 {GROUP_BY_OPTIONS.map((opt) => {
                   const isSelected = groupBy === opt.id;
+                  const isAmountOpt = opt.id === "amount";
                   return (
                     <div
                       key={opt.id}
@@ -2048,16 +2437,38 @@ export function UiComponentsTableView() {
                         setGroupByMenuOpen(false);
                         setExpandedTree({ l1: null, l2: null, l3: null });
                         setFolderPath([]);
-                        if (opt.id !== "amount") {
-                          setAmountRange({ min: "", max: "" });
-                        }
                       }}
                     >
-                      <span className="sort-item-label">{opt.label}</span>
-                      <span className="sort-item-check">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
+                      <span className="sort-item-label">
+                        <span>{opt.label}</span>
+                        {isAmountOpt && amountSplitPoints.length > 0 ? (
+                          <span className="groupby-split-badge">{amountSplitPoints.length + 1}</span>
+                        ) : null}
+                      </span>
+                      <span className="groupby-row-right">
+                        {isAmountOpt ? (
+                          <button
+                            type="button"
+                            className="groupby-edit-btn"
+                            id="btn-edit-amount-splits"
+                            title="Edit amount split points"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAmountSplitModal();
+                            }}
+                          >
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                              <path d="m15 5 4 4" />
+                            </svg>
+                            <span>Edit</span>
+                          </button>
+                        ) : null}
+                        <span className="sort-item-check">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        </span>
                       </span>
                     </div>
                   );
@@ -2152,24 +2563,8 @@ export function UiComponentsTableView() {
         <div className="ui-tree-view" id="expense-tree-view">
           {list.length === 0 ? (
             renderEmptyStateCard()
-          ) : groupedHierarchy.length === 0 ? (
-            <div className="ui-tree-empty-card">
-              <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
-                No records in this amount range
-              </div>
-              <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
-                Adjust or clear the Min/Max amount range to view records
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setAmountRange({ min: "", max: "" })}
-              >
-                Clear Amount Range
-              </button>
-            </div>
           ) : (
-            filterVisibleTreeNodes(groupedHierarchy, expandedTree.l1).map((node) => {
+            groupedHierarchy.map((node) => {
               const isExpanded = expandedTree.l1 === node.key;
               const subCountLabel = node.subGroups
                 ? `${node.subGroups.length} ${node.subGroups.length === 1 ? "month" : "months"} · ${node.recordCount} ${node.recordCount === 1 ? "record" : "records"}`
@@ -2207,7 +2602,7 @@ export function UiComponentsTableView() {
                   {isExpanded ? (
                     node.subGroups ? (
                       <div className="ui-tree-children">
-                        {filterVisibleTreeNodes(node.subGroups, expandedTree.l2).map((sub) => {
+                        {node.subGroups.map((sub) => {
                           const isSubExpanded = expandedTree.l2 === sub.key;
                           return (
                             <div key={sub.key} className="ui-tree-subnode-card" data-tree-key={sub.key}>
@@ -2241,7 +2636,7 @@ export function UiComponentsTableView() {
                               </button>
                               {isSubExpanded ? (
                                 <div className="ui-tree-l3-children">
-                                  {filterVisibleTreeNodes(sub.subDays, expandedTree.l3).map((day) => {
+                                  {sub.subDays.map((day) => {
                                     const isDayExpanded = expandedTree.l3 === day.key;
                                     return (
                                       <div key={day.key} className="ui-tree-leaf-node-card" data-tree-key={day.key}>
@@ -2292,22 +2687,6 @@ export function UiComponentsTableView() {
         <div className="ui-folder-view" id="expense-folder-view">
           {list.length === 0 ? (
             renderEmptyStateCard()
-          ) : groupedHierarchy.length === 0 ? (
-            <div className="ui-tree-empty-card">
-              <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
-                No records in this amount range
-              </div>
-              <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
-                Adjust or clear the Min/Max amount range to view folders
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setAmountRange({ min: "", max: "" })}
-              >
-                Clear Amount Range
-              </button>
-            </div>
           ) : (
             (() => {
               const selectedL1 = folderPath[0] ? groupedHierarchy.find((g) => g.key === folderPath[0]) : undefined;
