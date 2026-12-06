@@ -231,8 +231,249 @@
 
   const SEARCH_MENU_COLS = new Set(['spentBy', 'category', 'file']);
 
-  let sortConfig = { id: 'recordId-asc', col: 'recordId', dir: 'asc', label: 'File ID (Asc) (default)' };
+  const DEFAULT_SORT_CONFIG = {
+    id: 'recordId-asc',
+    col: 'recordId',
+    dir: 'asc',
+    label: 'File ID (Asc) (default)'
+  };
+
+  let sortConfig = { ...DEFAULT_SORT_CONFIG };
   let currentTab = 'active'; // 'active' | 'archived'
+  let viewMode = 'list'; // 'list' | 'tree' | 'folder'
+  let groupBy = 'date'; // 'date' | 'spentBy' | 'category' | 'file' | 'amount'
+  let amountRange = { min: '', max: '' };
+  let expandedTree = { l1: null, l2: null, l3: null };
+  let folderPath = [];
+
+  const GROUP_BY_OPTIONS = [
+    { id: 'date', label: 'Date' },
+    { id: 'spentBy', label: 'Spent By' },
+    { id: 'category', label: 'Category' },
+    { id: 'file', label: 'File' },
+    { id: 'amount', label: 'Amount' }
+  ];
+
+  const MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  const getNumericAmount = (item) => {
+    if (item.numericAmount != null && !isNaN(item.numericAmount)) return item.numericAmount;
+    return parseFloat(String(item.amount || '').replace(/[^0-9.]/g, '')) || 0;
+  };
+
+  const parseExpenseDateParts = (dateStr) => {
+    const trimmed = String(dateStr || '').trim();
+    if (!trimmed || trimmed === '-') {
+      return { year: 'Undated', monthIndex: -1, monthName: 'Undated', dayNum: -1, dateLabel: 'Undated', timestamp: 0 };
+    }
+    const isoMatch = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/.exec(trimmed);
+    if (isoMatch) {
+      const yNum = parseInt(isoMatch[1], 10);
+      const mIdx = Math.max(0, Math.min(11, parseInt(isoMatch[2], 10) - 1));
+      const dNum = isoMatch[3] ? parseInt(isoMatch[3], 10) : 1;
+      const dObj = new Date(yNum, mIdx, dNum);
+      const label = `${MONTH_NAMES[mIdx].slice(0, 3)} ${String(dNum).padStart(2, '0')}, ${yNum}`;
+      return { year: isoMatch[1], monthIndex: mIdx, monthName: MONTH_NAMES[mIdx], dayNum: dNum, dateLabel: label, timestamp: dObj.getTime() };
+    }
+    const parsed = new Date(trimmed);
+    if (!isNaN(parsed.getTime())) {
+      const mIdx = parsed.getMonth();
+      const dNum = parsed.getDate();
+      return {
+        year: String(parsed.getFullYear()),
+        monthIndex: mIdx,
+        monthName: MONTH_NAMES[mIdx],
+        dayNum: dNum,
+        dateLabel: trimmed,
+        timestamp: parsed.getTime()
+      };
+    }
+    return { year: 'Undated', monthIndex: -1, monthName: 'Undated', dayNum: -1, dateLabel: trimmed, timestamp: 0 };
+  };
+
+  const formatTotalCurrency = (total) => {
+    return `$${Number(total || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  const buildGroupedHierarchy = (rows, groupKey) => {
+    if (groupKey === 'date') {
+      const dateDir = (sortConfig && sortConfig.col === 'date') ? sortConfig.dir : 'asc';
+      const yearMap = new Map();
+      rows.forEach(item => {
+        const { year, monthIndex, monthName, dayNum, dateLabel, timestamp } = parseExpenseDateParts(item.date);
+        const amt = getNumericAmount(item);
+
+        let yearEntry = yearMap.get(year);
+        if (!yearEntry) {
+          yearEntry = { yearLabel: year, totalAmount: 0, recordCount: 0, months: new Map() };
+          yearMap.set(year, yearEntry);
+        }
+        yearEntry.totalAmount += amt;
+        yearEntry.recordCount += 1;
+
+        const monthKey = monthIndex >= 0 ? `${year}::${String(monthIndex).padStart(2, '0')}` : `${year}::undated`;
+        let monthEntry = yearEntry.months.get(monthKey);
+        if (!monthEntry) {
+          monthEntry = {
+            key: `month::${monthKey}`,
+            label: monthName,
+            monthIndex,
+            recordCount: 0,
+            totalAmount: 0,
+            days: new Map()
+          };
+          yearEntry.months.set(monthKey, monthEntry);
+        }
+        monthEntry.recordCount += 1;
+        monthEntry.totalAmount += amt;
+
+        const dayKey = dayNum >= 0 ? `${monthKey}::${String(dayNum).padStart(2, '0')}` : `${monthKey}::${dateLabel}`;
+        let dayEntry = monthEntry.days.get(dayKey);
+        if (!dayEntry) {
+          dayEntry = {
+            key: `day::${dayKey}`,
+            label: dateLabel,
+            dayNum,
+            timestamp,
+            recordCount: 0,
+            totalAmount: 0,
+            items: []
+          };
+          monthEntry.days.set(dayKey, dayEntry);
+        }
+        dayEntry.items.push(item);
+        dayEntry.recordCount += 1;
+        dayEntry.totalAmount += amt;
+      });
+
+      return Array.from(yearMap.entries())
+        .sort(([yA], [yB]) => {
+          if (yA === 'Undated') return 1;
+          if (yB === 'Undated') return -1;
+          return (sortConfig && sortConfig.col === 'date' && dateDir === 'asc')
+            ? parseInt(yA, 10) - parseInt(yB, 10)
+            : parseInt(yB, 10) - parseInt(yA, 10);
+        })
+        .map(([yearKey, entry]) => ({
+          key: `year::${yearKey}`,
+          label: entry.yearLabel,
+          recordCount: entry.recordCount,
+          totalAmount: entry.totalAmount,
+          subGroups: Array.from(entry.months.values())
+            .sort((a, b) => {
+              if (a.monthIndex < 0) return 1;
+              if (b.monthIndex < 0) return -1;
+              return dateDir === 'desc' ? (b.monthIndex - a.monthIndex) : (a.monthIndex - b.monthIndex);
+            })
+            .map(m => ({
+              key: m.key,
+              label: m.label,
+              monthIndex: m.monthIndex,
+              recordCount: m.recordCount,
+              totalAmount: m.totalAmount,
+              subDays: Array.from(m.days.values()).sort((a, b) => {
+                if (a.dayNum < 0) return 1;
+                if (b.dayNum < 0) return -1;
+                if (dateDir === 'desc') {
+                  return b.dayNum !== a.dayNum ? b.dayNum - a.dayNum : b.timestamp - a.timestamp;
+                }
+                return a.dayNum !== b.dayNum ? a.dayNum - b.dayNum : a.timestamp - b.timestamp;
+              })
+            }))
+        }));
+    }
+
+    if (groupKey === 'amount') {
+      const amtDir = (sortConfig && sortConfig.col === 'amount' && sortConfig.dir === 'desc') ? 'desc' : 'asc';
+      const minStr = String(amountRange.min || '').trim();
+      const maxStr = String(amountRange.max || '').trim();
+      const hasMin = minStr !== '' && !isNaN(Number(minStr));
+      const hasMax = maxStr !== '' && !isNaN(Number(maxStr));
+      const minVal = hasMin ? Number(minStr) : -Infinity;
+      const maxVal = hasMax ? Number(maxStr) : Infinity;
+
+      const sortByAmount = (arr) => [...arr].sort((a, b) => {
+        const diff = getNumericAmount(a) - getNumericAmount(b);
+        return amtDir === 'desc' ? -diff : diff;
+      });
+
+      if (hasMin || hasMax) {
+        const matched = sortByAmount(rows.filter(item => {
+          const amt = getNumericAmount(item);
+          return amt >= minVal && amt <= maxVal;
+        }));
+        if (matched.length === 0) return [];
+        const rangeLabel = (hasMin && hasMax)
+          ? `$${minVal.toLocaleString('en-US')} – $${maxVal.toLocaleString('en-US')}`
+          : hasMin
+          ? `$${minVal.toLocaleString('en-US')}+`
+          : `Up to $${maxVal.toLocaleString('en-US')}`;
+        const total = matched.reduce((acc, r) => acc + getNumericAmount(r), 0);
+        return [{
+          key: `grp::amount::custom::${minStr}::${maxStr}`,
+          label: rangeLabel,
+          recordCount: matched.length,
+          totalAmount: total,
+          items: matched
+        }];
+      }
+
+      const brackets = [
+        { key: 'grp::amount::under-150', label: 'Under $150', min: -Infinity, max: 149.9999 },
+        { key: 'grp::amount::150-499', label: '$150 – $499', min: 150, max: 499.9999 },
+        { key: 'grp::amount::500-plus', label: '$500+', min: 500, max: Infinity }
+      ];
+      const orderedBrackets = amtDir === 'desc' ? [...brackets].reverse() : brackets;
+
+      const result = [];
+      orderedBrackets.forEach(br => {
+        const items = sortByAmount(rows.filter(item => {
+          const amt = getNumericAmount(item);
+          return amt >= br.min && amt <= br.max;
+        }));
+        if (items.length === 0) return;
+        result.push({
+          key: br.key,
+          label: br.label,
+          recordCount: items.length,
+          totalAmount: items.reduce((acc, r) => acc + getNumericAmount(r), 0),
+          items
+        });
+      });
+      return result;
+    }
+
+    const groupMap = new Map();
+    rows.forEach(item => {
+      const rawVal = String(item[groupKey] || '').trim();
+      const empty = isEmptyValue(rawVal);
+      const label = empty ? '(Empty)' : rawVal;
+      const mapKey = empty ? '__EMPTY__' : label.toLowerCase();
+      let entry = groupMap.get(mapKey);
+      if (!entry) {
+        entry = { label, isEmpty: empty, totalAmount: 0, items: [] };
+        groupMap.set(mapKey, entry);
+      }
+      entry.totalAmount += getNumericAmount(item);
+      entry.items.push(item);
+    });
+
+    return Array.from(groupMap.values())
+      .sort((a, b) => {
+        if (a.isEmpty !== b.isEmpty) return a.isEmpty ? 1 : -1;
+        return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' });
+      })
+      .map(entry => ({
+        key: `grp::${groupKey}::${entry.label}`,
+        label: entry.label,
+        recordCount: entry.items.length,
+        totalAmount: entry.totalAmount,
+        items: entry.items
+      }));
+  };
 
   // Column definitions for the Table View
   const TABLE_COLUMNS = [
@@ -660,9 +901,20 @@
     }
   };
 
+  const closeGroupByMenu = () => {
+    const menu = document.getElementById('ui-groupby-menu');
+    const btn = document.getElementById('btn-groupby-toggle');
+    if (menu) menu.classList.remove('is-open');
+    if (btn) {
+      btn.classList.remove('is-active');
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  };
+
   const openColFilterMenu = (colKey, anchorEl) => {
     closeSortMenu();
     closeViewMenu();
+    closeGroupByMenu();
 
     let menu = document.getElementById('ui-col-filter-menu');
     if (!menu) {
@@ -707,6 +959,7 @@
   const openSortMenu = (anchorEl, focusCol) => {
     closeColFilterMenu();
     closeViewMenu();
+    closeGroupByMenu();
     let menu = document.getElementById('ui-sort-menu');
     if (!menu) {
       menu = document.createElement('div');
@@ -724,7 +977,9 @@
 
     sortMenuAnchor = anchorEl;
 
-    let groups = [...SORT_ROW_GROUPS];
+    let groups = columnOrder
+      .map(colId => SORT_ROW_GROUPS.find(g => g.col === colId))
+      .filter(Boolean);
     if (focusCol) {
       const colGroups = groups.filter(g => g.col === focusCol);
       const otherGroups = groups.filter(g => g.col !== focusCol);
@@ -825,6 +1080,13 @@
         : null;
       if (!filterMenu.contains(e.target) && (!activeSearchContainer || !activeSearchContainer.contains(e.target))) {
         closeColFilterMenu();
+      }
+    }
+    const groupByMenu = document.getElementById('ui-groupby-menu');
+    const groupByBtn = document.getElementById('btn-groupby-toggle');
+    if (groupByMenu && groupByMenu.classList.contains('is-open')) {
+      if (!groupByMenu.contains(e.target) && (!groupByBtn || !groupByBtn.contains(e.target))) {
+        closeGroupByMenu();
       }
     }
   });
@@ -1142,13 +1404,18 @@
     } else {
       styleEl.textContent = hiddenCols.map(col => `
         #expense-data-table th[data-col="${col}"],
-        #expense-data-table td[data-col="${col}"] {
+        #expense-data-table td[data-col="${col}"],
+        .ui-nested-table th[data-col="${col}"],
+        .ui-nested-table td[data-col="${col}"] {
           display: none !important;
         }
       `).join('\n');
     }
 
     syncTableLayoutWidths();
+    if (viewMode !== 'list') {
+      renderTableRows();
+    }
   };
 
   // Smooth Pointer Drag-and-Drop Reorder & Render View Column Dropdown Items
@@ -1306,6 +1573,7 @@
       } else {
         closeSortMenu();
         closeColFilterMenu();
+        closeGroupByMenu();
         menu.classList.add('is-open');
         btn.classList.add('is-active');
         btn.setAttribute('aria-expanded', 'true');
@@ -1326,9 +1594,141 @@
     }
   };
 
+  // Render Group By Dropdown Items & Setup Click Handler
+  const renderGroupByMenu = () => {
+    const menu = document.getElementById('ui-groupby-menu');
+    const labelEl = document.getElementById('current-groupby-label');
+    const currentOpt = GROUP_BY_OPTIONS.find(o => o.id === groupBy);
+    if (labelEl) {
+      labelEl.textContent = currentOpt ? currentOpt.label : 'Date';
+    }
+    if (!menu) return;
+
+    menu.innerHTML = GROUP_BY_OPTIONS.map(opt => {
+      const isSelected = opt.id === groupBy;
+      return `
+        <div class="sort-menu-item ${isSelected ? 'is-active' : ''}" data-groupby="${opt.id}">
+          <span class="sort-item-label">${QrewUI.escapeHtml(opt.label)}</span>
+          <span class="sort-item-check">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+          </span>
+        </div>
+      `;
+    }).join('');
+
+    menu.querySelectorAll('.sort-menu-item').forEach(el => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const nextGroup = el.getAttribute('data-groupby');
+        if (!nextGroup) return;
+        groupBy = nextGroup;
+        if (nextGroup !== 'amount') {
+          amountRange = { min: '', max: '' };
+          const minInp = document.getElementById('amount-range-min');
+          const maxInp = document.getElementById('amount-range-max');
+          if (minInp) minInp.value = '';
+          if (maxInp) maxInp.value = '';
+        }
+        expandedTree = { l1: null, l2: null, l3: null };
+        folderPath = [];
+        closeGroupByMenu();
+        renderGroupByMenu();
+        renderTableRows();
+      };
+    });
+  };
+
+  const setupGroupByDropdown = () => {
+    const btn = document.getElementById('btn-groupby-toggle');
+    const menu = document.getElementById('ui-groupby-menu');
+    if (!btn || !menu) return;
+
+    renderGroupByMenu();
+
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const isOpen = menu.classList.contains('is-open');
+      if (isOpen) {
+        closeGroupByMenu();
+      } else {
+        closeSortMenu();
+        closeViewMenu();
+        closeColFilterMenu();
+        menu.classList.add('is-open');
+        btn.classList.add('is-active');
+        btn.setAttribute('aria-expanded', 'true');
+      }
+    };
+
+    const minInp = document.getElementById('amount-range-min');
+    const maxInp = document.getElementById('amount-range-max');
+    const clearBtn = document.getElementById('btn-clear-amount-range');
+
+    const onRangeInput = () => {
+      amountRange = {
+        min: minInp ? minInp.value : '',
+        max: maxInp ? maxInp.value : ''
+      };
+      expandedTree = { l1: null, l2: null, l3: null };
+      folderPath = [];
+      if (clearBtn) {
+        clearBtn.style.display = (amountRange.min.trim() || amountRange.max.trim()) ? 'inline-flex' : 'none';
+      }
+      renderTableRows();
+    };
+
+    if (minInp) minInp.oninput = onRangeInput;
+    if (maxInp) maxInp.oninput = onRangeInput;
+    if (clearBtn) {
+      clearBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (minInp) minInp.value = '';
+        if (maxInp) maxInp.value = '';
+        amountRange = { min: '', max: '' };
+        expandedTree = { l1: null, l2: null, l3: null };
+        folderPath = [];
+        clearBtn.style.display = 'none';
+        renderTableRows();
+      };
+    }
+  };
+
+  const switchViewMode = (mode) => {
+    if (mode === viewMode) return;
+    viewMode = mode;
+    sortConfig = { ...DEFAULT_SORT_CONFIG };
+    groupBy = 'date';
+    amountRange = { min: '', max: '' };
+    expandedTree = { l1: null, l2: null, l3: null };
+    folderPath = [];
+
+    const minInp = document.getElementById('amount-range-min');
+    const maxInp = document.getElementById('amount-range-max');
+    const clearBtn = document.getElementById('btn-clear-amount-range');
+    if (minInp) minInp.value = '';
+    if (maxInp) maxInp.value = '';
+    if (clearBtn) clearBtn.style.display = 'none';
+
+    closeSortMenu();
+    closeViewMenu();
+    closeColFilterMenu();
+    closeGroupByMenu();
+    updateSortUi();
+    renderGroupByMenu();
+
+    ['list', 'tree', 'folder'].forEach(m => {
+      const btn = document.getElementById(`mode-btn-${m}`);
+      if (btn) btn.classList.toggle('active', m === mode);
+    });
+    renderTableRows();
+  };
+
   // Switch between Active and Archived Records
   const switchTab = (tab) => {
     currentTab = tab;
+    folderPath = [];
     const activeBtn = document.getElementById('tab-btn-active');
     const archivedBtn = document.getElementById('tab-btn-archived');
     if (activeBtn && archivedBtn) {
@@ -1336,6 +1736,568 @@
       archivedBtn.classList.toggle('active', tab === 'archived');
     }
     renderTableRows();
+  };
+
+  const resetAllFilterState = () => {
+    Object.keys(activeCellFilters).forEach(k => { activeCellFilters[k] = null; });
+    Object.keys(columnFilters).forEach(k => { columnFilters[k] = ''; });
+    Object.keys(emptyFilters).forEach(k => { emptyFilters[k] = false; });
+    Object.keys(openHeaderSearch).forEach(k => { openHeaderSearch[k] = false; });
+    closeColFilterMenu();
+    searchQuery = '';
+    const searchInput = document.getElementById('expense-table-search');
+    if (searchInput) searchInput.value = '';
+    document.querySelectorAll('.th-search-input').forEach(inp => { inp.value = ''; });
+    document.querySelectorAll('.th-search-container').forEach(c => {
+      c.classList.remove('is-open', 'has-active-filter');
+    });
+    document.querySelectorAll('.th-search-btn').forEach(b => b.classList.remove('has-filter'));
+    document.querySelectorAll('.th-empty-btn').forEach(b => b.classList.remove('is-active', 'has-filter'));
+    document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-open-search'));
+    renderTableRows();
+  };
+
+  const buildRecordRowHtml = (item) => {
+    const isRecordIdActive = activeCellFilters.recordId === item.recordId;
+    const isSpentByActive = activeCellFilters.spentBy === item.spentBy;
+    const isCategoryActive = activeCellFilters.category === item.category;
+    const isAmountActive = activeCellFilters.amount === item.amount;
+    const isDateActive = activeCellFilters.date === item.date;
+    const isFileActive = activeCellFilters.file === item.file;
+
+    const recordIdHighlight = highlightMatch(item.recordId || '', [columnFilters.recordId, searchQuery]);
+    const spentByHighlight = highlightMatch(item.spentBy, [columnFilters.spentBy, searchQuery]);
+    const categoryHighlight = highlightMatch(item.category, [columnFilters.category, searchQuery]);
+    const amountHighlight = highlightMatch(item.amount, [columnFilters.amount, searchQuery]);
+    const dateHighlight = highlightMatch(item.date, [columnFilters.date, searchQuery]);
+    const fileHighlight = highlightMatch(item.file, [columnFilters.file, searchQuery]);
+
+    const buildCellHtml = (colId) => {
+      if (colId === 'recordId') {
+        return `
+          <td class="record-id-cell filterable-cell ${isRecordIdActive ? 'cell-filter-active' : ''}" data-col="recordId" data-val="${QrewUI.escapeHtml(item.recordId || '')}" title="Click to filter by ${QrewUI.escapeHtml(item.recordId || '')}">
+            <span class="record-id-badge">${recordIdHighlight}</span>
+          </td>
+        `;
+      }
+      if (colId === 'spentBy') {
+        return `
+          <td class="filterable-cell ${isSpentByActive ? 'cell-filter-active' : ''}" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.spentBy)}">
+            <span class="cell-text-interactive" data-action="details" data-type="Member" data-key="${QrewUI.escapeHtml(item.spentBy)}" title="Click to view details modal">${spentByHighlight}</span>
+          </td>
+        `;
+      }
+      if (colId === 'category') {
+        return `
+          <td class="filterable-cell ${isCategoryActive ? 'cell-filter-active' : ''}" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.category)}">
+            <span class="cell-text-interactive category-badge" data-action="details" data-type="Category" data-key="${QrewUI.escapeHtml(item.category)}" title="Click to view details modal">${categoryHighlight}</span>
+          </td>
+        `;
+      }
+      if (colId === 'amount') {
+        return `
+          <td class="filterable-cell ${isAmountActive ? 'cell-filter-active' : ''}" data-col="amount" data-val="${QrewUI.escapeHtml(item.amount)}" style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);" title="Click to filter by ${QrewUI.escapeHtml(item.amount)}">
+            ${amountHighlight}
+          </td>
+        `;
+      }
+      if (colId === 'date') {
+        return `
+          <td class="filterable-cell ${isDateActive ? 'cell-filter-active' : ''}" data-col="date" data-val="${QrewUI.escapeHtml(item.date)}" style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;" title="Click to filter by ${QrewUI.escapeHtml(item.date)}">
+            ${dateHighlight}
+          </td>
+        `;
+      }
+      if (colId === 'file') {
+        return `
+          <td class="filterable-cell ${isFileActive ? 'cell-filter-active' : ''}" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.file)}">
+            <span class="cell-text-interactive file-badge" data-action="details" data-type="File" data-key="${QrewUI.escapeHtml(item.file)}" title="Click to view details modal">${fileHighlight}</span>
+          </td>
+        `;
+      }
+      return `
+        <td data-col="actions">
+          <div class="ui-table-actions">
+            <button class="btn-action-pill edit-btn" data-action="edit" data-id="${item.id}" title="Edit expense record">
+              ${QrewUI.getIcon('edit')}
+              <span>Edit</span>
+            </button>
+            ${item.archived ? `
+              <button class="btn-action-pill unarchive-btn" data-action="unarchive" data-id="${item.id}" title="Restore to Active records">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
+                <span>Unarchive</span>
+              </button>
+            ` : `
+              <button class="btn-action-pill archive-btn" data-action="archive" data-id="${item.id}" title="Archive expense record">
+                ${QrewUI.getIcon('trash')}
+                <span>Archive</span>
+              </button>
+            `}
+          </div>
+        </td>
+      `;
+    };
+
+    return `
+      <tr data-id="${item.id}">
+        ${columnOrder.map(buildCellHtml).join('')}
+      </tr>
+    `;
+  };
+
+  const buildNestedRecordsTableHtml = (items) => {
+    const thHtml = columnOrder.map(colId => {
+      const colDef = TABLE_COLUMNS.find(c => c.id === colId);
+      const label = colDef ? colDef.label : colId;
+      return `
+        <th data-col="${colId}">
+          <div class="th-header-inner">
+            <span class="th-title-text">${QrewUI.escapeHtml(label)}</span>
+          </div>
+        </th>
+      `;
+    }).join('');
+
+    return `
+      <table class="ui-data-table ui-nested-table">
+        <thead>
+          <tr>${thHtml}</tr>
+        </thead>
+        <tbody>
+          ${items.map(buildRecordRowHtml).join('')}
+        </tbody>
+      </table>
+    `;
+  };
+
+  const bindRecordRowEvents = (containerEl) => {
+    if (!containerEl) return;
+
+    containerEl.querySelectorAll('td.filterable-cell').forEach(td => {
+      td.addEventListener('click', (e) => {
+        const textTarget = e.target.closest('.cell-text-interactive');
+        if (textTarget) {
+          e.stopPropagation();
+          const key = textTarget.getAttribute('data-key');
+          const type = textTarget.getAttribute('data-type');
+          if (key && key !== '-') {
+            openDetailsModal(key, type);
+            return;
+          }
+        }
+
+        const col = td.getAttribute('data-col');
+        const val = td.getAttribute('data-val');
+        if (!col || !val || val === '-') return;
+
+        const container = document.querySelector(`.th-search-container[data-col="${col}"]`);
+        const input = container ? container.querySelector('.th-search-input') : null;
+        const btn = container ? container.querySelector('.th-search-btn') : null;
+
+        if (activeCellFilters[col] === val || columnFilters[col] === val) {
+          activeCellFilters[col] = null;
+          columnFilters[col] = '';
+          openHeaderSearch[col] = false;
+          if (input) input.value = '';
+          if (container) container.classList.remove('is-open', 'has-active-filter');
+          if (btn) btn.classList.remove('has-filter');
+        } else {
+          activeCellFilters[col] = val;
+          columnFilters[col] = val;
+          openHeaderSearch[col] = true;
+          if (input) input.value = val;
+          if (container) container.classList.add('is-open', 'has-active-filter');
+          if (btn) btn.classList.add('has-filter');
+        }
+
+        const group = container ? container.closest('.th-tools-group') : null;
+        if (group) {
+          group.classList.toggle('has-open-search', Boolean(openHeaderSearch[col] || columnFilters[col]));
+        }
+
+        renderTableRows();
+      });
+    });
+
+    containerEl.querySelectorAll('button[data-action="edit"]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openEditModal(btn.getAttribute('data-id'));
+      };
+    });
+
+    containerEl.querySelectorAll('button[data-action="archive"]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        archiveRecord(btn.getAttribute('data-id'));
+      };
+    });
+
+    containerEl.querySelectorAll('button[data-action="unarchive"]').forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        unarchiveRecord(btn.getAttribute('data-id'));
+      };
+    });
+  };
+
+  const buildEmptyStateCardHtml = (hasAnyFilter) => {
+    if (currentTab === 'archived' && !hasAnyFilter) {
+      return `
+        <div class="ui-tree-empty-card">
+          <div style="font-size:26px;margin-bottom:8px;">📦</div>
+          <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No archived records</div>
+          <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Records archived from the Active tab will appear here. You can unarchive them anytime.</div>
+          <button class="btn btn-secondary btn-sm" id="btn-switch-to-active">Go to Active Records</button>
+        </div>
+      `;
+    }
+    return `
+      <div class="ui-tree-empty-card">
+        <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No matching records found</div>
+        <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Try clearing cell filters or search queries</div>
+        <button class="btn btn-secondary btn-sm" id="btn-clear-search-empty">Reset All Filters</button>
+      </div>
+    `;
+  };
+
+  const filterVisibleTreeNodes = (items, expandedKey) => {
+    if (!expandedKey) return items;
+    const match = items.filter(item => item.key === expandedKey);
+    return match.length > 0 ? match : items;
+  };
+
+  const renderTreeViewContent = (treeEl, list, hasAnyFilter) => {
+    if (list.length === 0) {
+      treeEl.innerHTML = buildEmptyStateCardHtml(hasAnyFilter);
+      const switchBtn = treeEl.querySelector('#btn-switch-to-active');
+      if (switchBtn) switchBtn.onclick = () => switchTab('active');
+      const clearBtn = treeEl.querySelector('#btn-clear-search-empty');
+      if (clearBtn) clearBtn.onclick = resetAllFilterState;
+      return;
+    }
+
+    const groups = buildGroupedHierarchy(list, groupBy);
+    if (groups.length === 0) {
+      treeEl.innerHTML = `
+        <div class="ui-tree-empty-card">
+          <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No records in this amount range</div>
+          <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Adjust or clear the Min/Max amount range to view records</div>
+          <button class="btn btn-secondary btn-sm" id="btn-clear-range-tree">Clear Amount Range</button>
+        </div>
+      `;
+      const clr = treeEl.querySelector('#btn-clear-range-tree');
+      if (clr) {
+        clr.onclick = () => {
+          amountRange = { min: '', max: '' };
+          const minInp = document.getElementById('amount-range-min');
+          const maxInp = document.getElementById('amount-range-max');
+          const clearBtn = document.getElementById('btn-clear-amount-range');
+          if (minInp) minInp.value = '';
+          if (maxInp) maxInp.value = '';
+          if (clearBtn) clearBtn.style.display = 'none';
+          renderTableRows();
+        };
+      }
+      return;
+    }
+
+    const visibleL1Nodes = filterVisibleTreeNodes(groups, expandedTree.l1);
+    treeEl.innerHTML = visibleL1Nodes.map(node => {
+      const isExpanded = expandedTree.l1 === node.key;
+      const subCountLabel = node.subGroups
+        ? `${node.subGroups.length} ${node.subGroups.length === 1 ? 'month' : 'months'} · ${node.recordCount} ${node.recordCount === 1 ? 'record' : 'records'}`
+        : `${node.recordCount} ${node.recordCount === 1 ? 'record' : 'records'}`;
+
+      let childrenHtml = '';
+      if (isExpanded) {
+        if (node.subGroups) {
+          const visibleL2Nodes = filterVisibleTreeNodes(node.subGroups, expandedTree.l2);
+          childrenHtml = `
+            <div class="ui-tree-children">
+              ${visibleL2Nodes.map(sub => {
+                const isSubExpanded = expandedTree.l2 === sub.key;
+                let daysHtml = '';
+                if (isSubExpanded) {
+                  const visibleL3Nodes = filterVisibleTreeNodes(sub.subDays, expandedTree.l3);
+                  daysHtml = `
+                    <div class="ui-tree-l3-children">
+                      ${visibleL3Nodes.map(day => {
+                        const isDayExpanded = expandedTree.l3 === day.key;
+                        return `
+                          <div class="ui-tree-leaf-node-card" data-tree-key="${QrewUI.escapeHtml(day.key)}">
+                            <button type="button" class="ui-tree-row-btn ui-tree-leaf-row-btn ${isDayExpanded ? 'is-expanded' : ''}" data-tree-level="3" data-toggle-key="${QrewUI.escapeHtml(day.key)}">
+                              <div class="ui-tree-row-left">
+                                <span class="ui-tree-chevron">
+                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                                </span>
+                                <span class="ui-tree-node-title" style="font-size:13px;">${QrewUI.escapeHtml(day.label)}</span>
+                              </div>
+                              <div class="ui-tree-row-right">
+                                <span class="ui-tree-count-pill">${day.recordCount} ${day.recordCount === 1 ? 'record' : 'records'}</span>
+                                <span class="ui-tree-total-pill">${formatTotalCurrency(day.totalAmount)}</span>
+                              </div>
+                            </button>
+                            ${isDayExpanded ? `<div class="ui-tree-leaf-table-wrap">${buildNestedRecordsTableHtml(day.items)}</div>` : ''}
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  `;
+                }
+
+                return `
+                  <div class="ui-tree-subnode-card" data-tree-key="${QrewUI.escapeHtml(sub.key)}">
+                    <button type="button" class="ui-tree-row-btn ui-tree-subrow-btn ${isSubExpanded ? 'is-expanded' : ''}" data-tree-level="2" data-toggle-key="${QrewUI.escapeHtml(sub.key)}">
+                      <div class="ui-tree-row-left">
+                        <span class="ui-tree-chevron">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                        </span>
+                        <span class="ui-tree-node-icon">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                        </span>
+                        <span class="ui-tree-node-title">${QrewUI.escapeHtml(sub.label)}</span>
+                      </div>
+                      <div class="ui-tree-row-right">
+                        <span class="ui-tree-count-pill">${sub.subDays.length} ${sub.subDays.length === 1 ? 'date' : 'dates'} · ${sub.recordCount} ${sub.recordCount === 1 ? 'record' : 'records'}</span>
+                        <span class="ui-tree-total-pill">${formatTotalCurrency(sub.totalAmount)}</span>
+                      </div>
+                    </button>
+                    ${daysHtml}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+        } else if (node.items) {
+          childrenHtml = `<div class="ui-tree-leaf-table-wrap">${buildNestedRecordsTableHtml(node.items)}</div>`;
+        }
+      }
+
+      return `
+        <div class="ui-tree-node-card" data-tree-key="${QrewUI.escapeHtml(node.key)}">
+          <button type="button" class="ui-tree-row-btn ${isExpanded ? 'is-expanded' : ''}" data-tree-level="1" data-toggle-key="${QrewUI.escapeHtml(node.key)}">
+            <div class="ui-tree-row-left">
+              <span class="ui-tree-chevron">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </span>
+              <span class="ui-tree-node-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+              </span>
+              <span class="ui-tree-node-title">${QrewUI.escapeHtml(node.label)}</span>
+            </div>
+            <div class="ui-tree-row-right">
+              <span class="ui-tree-count-pill">${QrewUI.escapeHtml(subCountLabel)}</span>
+              <span class="ui-tree-total-pill">${formatTotalCurrency(node.totalAmount)}</span>
+            </div>
+          </button>
+          ${childrenHtml}
+        </div>
+      `;
+    }).join('');
+
+    treeEl.querySelectorAll('button[data-toggle-key]').forEach(btn => {
+      btn.onclick = () => {
+        const level = parseInt(btn.getAttribute('data-tree-level') || '1', 10);
+        const key = btn.getAttribute('data-toggle-key');
+        if (!key) return;
+        if (level === 1) {
+          expandedTree = expandedTree.l1 === key ? { l1: null, l2: null, l3: null } : { l1: key, l2: null, l3: null };
+        } else if (level === 2) {
+          expandedTree = {
+            ...expandedTree,
+            l2: expandedTree.l2 === key ? null : key,
+            l3: null
+          };
+        } else {
+          expandedTree = {
+            ...expandedTree,
+            l3: expandedTree.l3 === key ? null : key
+          };
+        }
+        renderTableRows();
+      };
+    });
+
+    bindRecordRowEvents(treeEl);
+  };
+
+  const renderFolderViewContent = (folderEl, list, hasAnyFilter) => {
+    if (list.length === 0) {
+      folderEl.innerHTML = buildEmptyStateCardHtml(hasAnyFilter);
+      const switchBtn = folderEl.querySelector('#btn-switch-to-active');
+      if (switchBtn) switchBtn.onclick = () => switchTab('active');
+      const clearBtn = folderEl.querySelector('#btn-clear-search-empty');
+      if (clearBtn) clearBtn.onclick = resetAllFilterState;
+      return;
+    }
+
+    const groups = buildGroupedHierarchy(list, groupBy);
+    if (groups.length === 0) {
+      folderEl.innerHTML = `
+        <div class="ui-tree-empty-card">
+          <div style="font-size:15px;font-weight:600;color:var(--color-text-primary);margin-bottom:6px;">No records in this amount range</div>
+          <div style="font-size:13px;color:var(--color-text-muted);margin-bottom:14px;">Adjust or clear the Min/Max amount range to view folders</div>
+          <button class="btn btn-secondary btn-sm" id="btn-clear-range-folder">Clear Amount Range</button>
+        </div>
+      `;
+      const clr = folderEl.querySelector('#btn-clear-range-folder');
+      if (clr) {
+        clr.onclick = () => {
+          amountRange = { min: '', max: '' };
+          const minInp = document.getElementById('amount-range-min');
+          const maxInp = document.getElementById('amount-range-max');
+          const clearBtn = document.getElementById('btn-clear-amount-range');
+          if (minInp) minInp.value = '';
+          if (maxInp) maxInp.value = '';
+          if (clearBtn) clearBtn.style.display = 'none';
+          renderTableRows();
+        };
+      }
+      return;
+    }
+
+    const activeGroupByOpt = GROUP_BY_OPTIONS.find(o => o.id === groupBy);
+    const rootLabel = activeGroupByOpt ? activeGroupByOpt.label : 'Date';
+
+    const selectedL1 = folderPath[0] ? groups.find(g => g.key === folderPath[0]) : undefined;
+    const selectedL2 = selectedL1 && selectedL1.subGroups && folderPath[1]
+      ? selectedL1.subGroups.find(m => m.key === folderPath[1])
+      : undefined;
+    const selectedL3 = selectedL2 && folderPath[2]
+      ? selectedL2.subDays.find(d => d.key === folderPath[2])
+      : undefined;
+
+    let breadcrumbNodes = [{ label: rootLabel, targetPath: [] }];
+    let currentFolders = null;
+    let leafItems = null;
+    let summaryText = '';
+
+    if (!selectedL1) {
+      currentFolders = groups.map(g => ({
+        key: g.key,
+        label: g.label,
+        tag: groupBy === 'date' ? 'Year' : rootLabel,
+        subtitle: g.subGroups
+          ? `${g.subGroups.length} ${g.subGroups.length === 1 ? 'month' : 'months'} · ${g.recordCount} ${g.recordCount === 1 ? 'record' : 'records'}`
+          : `${g.recordCount} ${g.recordCount === 1 ? 'record' : 'records'}`,
+        totalAmount: g.totalAmount
+      }));
+      summaryText = `${groups.length} ${groups.length === 1 ? 'folder' : 'folders'} · ${groups.reduce((a, b) => a + b.recordCount, 0)} records`;
+    } else if (selectedL1.subGroups && !selectedL2) {
+      breadcrumbNodes = [
+        { label: rootLabel, targetPath: [] },
+        { label: selectedL1.label, targetPath: [selectedL1.key] }
+      ];
+      currentFolders = selectedL1.subGroups.map(m => ({
+        key: m.key,
+        label: m.label,
+        tag: 'Month',
+        subtitle: `${m.subDays.length} ${m.subDays.length === 1 ? 'date' : 'dates'} · ${m.recordCount} ${m.recordCount === 1 ? 'record' : 'records'}`,
+        totalAmount: m.totalAmount
+      }));
+      summaryText = `${selectedL1.subGroups.length} ${selectedL1.subGroups.length === 1 ? 'month' : 'months'} · ${formatTotalCurrency(selectedL1.totalAmount)}`;
+    } else if (selectedL2 && !selectedL3) {
+      breadcrumbNodes = [
+        { label: rootLabel, targetPath: [] },
+        { label: selectedL1.label, targetPath: [selectedL1.key] },
+        { label: selectedL2.label, targetPath: [selectedL1.key, selectedL2.key] }
+      ];
+      currentFolders = selectedL2.subDays.map(d => ({
+        key: d.key,
+        label: d.label,
+        tag: 'Date',
+        subtitle: `${d.recordCount} ${d.recordCount === 1 ? 'record' : 'records'}`,
+        totalAmount: d.totalAmount
+      }));
+      summaryText = `${selectedL2.subDays.length} ${selectedL2.subDays.length === 1 ? 'date' : 'dates'} · ${formatTotalCurrency(selectedL2.totalAmount)}`;
+    } else if (selectedL3 && selectedL2) {
+      breadcrumbNodes = [
+        { label: rootLabel, targetPath: [] },
+        { label: selectedL1.label, targetPath: [selectedL1.key] },
+        { label: selectedL2.label, targetPath: [selectedL1.key, selectedL2.key] },
+        { label: selectedL3.label, targetPath: [selectedL1.key, selectedL2.key, selectedL3.key] }
+      ];
+      leafItems = selectedL3.items;
+      summaryText = `${leafItems.length} ${leafItems.length === 1 ? 'record' : 'records'} · ${formatTotalCurrency(selectedL3.totalAmount)}`;
+    } else {
+      breadcrumbNodes = [
+        { label: rootLabel, targetPath: [] },
+        { label: selectedL1.label, targetPath: [selectedL1.key] }
+      ];
+      leafItems = selectedL1.items || [];
+      summaryText = `${leafItems.length} ${leafItems.length === 1 ? 'record' : 'records'} · ${formatTotalCurrency(selectedL1.totalAmount)}`;
+    }
+
+    const backBtnHtml = breadcrumbNodes.length > 1
+      ? `<button type="button" class="ui-folder-back-btn" id="btn-folder-back"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg><span>Back</span></button>`
+      : '';
+
+    const crumbsHtml = breadcrumbNodes.map((crumb, idx) => {
+      const isLast = idx === breadcrumbNodes.length - 1;
+      const sep = idx > 0 ? '<span class="ui-crumb-sep">/</span>' : '';
+      if (isLast) {
+        return `${sep}<span class="ui-crumb-current">${QrewUI.escapeHtml(crumb.label)}</span>`;
+      }
+      return `${sep}<button type="button" class="ui-crumb-btn" data-crumb-depth="${crumb.targetPath.length}">${QrewUI.escapeHtml(crumb.label)}</button>`;
+    }).join('');
+
+    const contentHtml = currentFolders
+      ? `<div class="ui-folder-grid">${currentFolders.map(folder => `
+          <button type="button" class="ui-folder-card" data-folder-key="${QrewUI.escapeHtml(folder.key)}">
+            <div class="ui-folder-tab" aria-hidden="true"></div>
+            <div class="ui-folder-body">
+              <div class="ui-folder-card-top">
+                <span class="ui-folder-pocket-tag">${QrewUI.escapeHtml(folder.tag)}</span>
+                <svg class="ui-folder-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+              <div class="ui-folder-card-title">${QrewUI.escapeHtml(folder.label)}</div>
+              <div class="ui-folder-card-meta">
+                <span>${QrewUI.escapeHtml(folder.subtitle)}</span>
+                <span class="ui-folder-card-total">${formatTotalCurrency(folder.totalAmount)}</span>
+              </div>
+            </div>
+          </button>
+        `).join('')}</div>`
+      : `<div class="ui-data-table-wrapper">${buildNestedRecordsTableHtml(leafItems || [])}</div>`;
+
+    folderEl.innerHTML = `
+      <div class="ui-folder-breadcrumb-bar">
+        <div class="ui-folder-breadcrumbs">
+          ${backBtnHtml}
+          ${crumbsHtml}
+        </div>
+        <div class="ui-folder-summary-badge">${QrewUI.escapeHtml(summaryText)}</div>
+      </div>
+      ${contentHtml}
+    `;
+
+    const backBtn = folderEl.querySelector('#btn-folder-back');
+    if (backBtn) {
+      backBtn.onclick = () => {
+        folderPath = breadcrumbNodes[breadcrumbNodes.length - 2].targetPath;
+        renderTableRows();
+      };
+    }
+
+    folderEl.querySelectorAll('.ui-crumb-btn').forEach(btn => {
+      btn.onclick = () => {
+        const depth = parseInt(btn.getAttribute('data-crumb-depth') || '0', 10);
+        folderPath = folderPath.slice(0, depth);
+        renderTableRows();
+      };
+    });
+
+    folderEl.querySelectorAll('.ui-folder-card').forEach(card => {
+      card.onclick = () => {
+        const key = card.getAttribute('data-folder-key');
+        if (!key) return;
+        folderPath = [...folderPath.slice(0, breadcrumbNodes.length - 1), key];
+        renderTableRows();
+      };
+    });
+
+    bindRecordRowEvents(folderEl);
   };
 
   // Render Table Rows with Multi-cell Filtering & Character Highlighting
@@ -1474,24 +2436,7 @@
 
     if (resetFiltersBtn) {
       resetFiltersBtn.style.display = hasAnyFilter ? 'inline-flex' : 'none';
-      resetFiltersBtn.onclick = () => {
-        Object.keys(activeCellFilters).forEach(k => activeCellFilters[k] = null);
-        Object.keys(columnFilters).forEach(k => columnFilters[k] = '');
-        Object.keys(emptyFilters).forEach(k => emptyFilters[k] = false);
-        Object.keys(openHeaderSearch).forEach(k => openHeaderSearch[k] = false);
-        closeColFilterMenu();
-        searchQuery = '';
-        const searchInput = document.getElementById('expense-table-search');
-        if (searchInput) searchInput.value = '';
-        document.querySelectorAll('.th-search-input').forEach(inp => inp.value = '');
-        document.querySelectorAll('.th-search-container').forEach(c => {
-          c.classList.remove('is-open', 'has-active-filter');
-        });
-        document.querySelectorAll('.th-search-btn').forEach(b => b.classList.remove('has-filter'));
-        document.querySelectorAll('.th-empty-btn').forEach(b => b.classList.remove('is-active', 'has-filter'));
-        document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-open-search'));
-        renderTableRows();
-      };
+      resetFiltersBtn.onclick = resetAllFilterState;
     }
 
     // Update Counts for Individual Windows (Active vs Archived)
@@ -1507,6 +2452,33 @@
       const totalCount = currentTab === 'active' ? activeCount : archivedCount;
       const tabName = currentTab === 'active' ? 'active' : 'archived';
       badge.textContent = `Showing ${list.length} of ${totalCount} ${tabName} records`;
+    }
+
+    const listWrapper = document.getElementById('expense-list-view');
+    const treeEl = document.getElementById('expense-tree-view');
+    const folderEl = document.getElementById('expense-folder-view');
+    const groupByControls = document.getElementById('ui-groupby-controls');
+    const rangeWrap = document.getElementById('ui-amount-range-wrap');
+
+    const isGroupMode = viewMode === 'tree' || viewMode === 'folder';
+    if (groupByControls) {
+      groupByControls.style.display = isGroupMode ? 'inline-flex' : 'none';
+    }
+    if (rangeWrap) {
+      rangeWrap.style.display = (isGroupMode && groupBy === 'amount') ? 'inline-flex' : 'none';
+    }
+    if (listWrapper) listWrapper.style.display = viewMode === 'list' ? 'block' : 'none';
+    if (treeEl) treeEl.style.display = viewMode === 'tree' ? 'flex' : 'none';
+    if (folderEl) folderEl.style.display = viewMode === 'folder' ? 'flex' : 'none';
+
+    if (viewMode === 'tree' && treeEl) {
+      renderTreeViewContent(treeEl, list, hasAnyFilter);
+      return;
+    }
+
+    if (viewMode === 'folder' && folderEl) {
+      renderFolderViewContent(folderEl, list, hasAnyFilter);
+      return;
     }
 
     if (list.length === 0) {
@@ -1540,197 +2512,14 @@
       `;
       const clearEmptyBtn = document.getElementById('btn-clear-search-empty');
       if (clearEmptyBtn) {
-        clearEmptyBtn.onclick = () => {
-          Object.keys(activeCellFilters).forEach(k => activeCellFilters[k] = null);
-          Object.keys(columnFilters).forEach(k => columnFilters[k] = '');
-          Object.keys(emptyFilters).forEach(k => emptyFilters[k] = false);
-          Object.keys(openHeaderSearch).forEach(k => openHeaderSearch[k] = false);
-          closeColFilterMenu();
-          searchQuery = '';
-          const searchInput = document.getElementById('expense-table-search');
-          if (searchInput) searchInput.value = '';
-          document.querySelectorAll('.th-search-input').forEach(inp => inp.value = '');
-          document.querySelectorAll('.th-search-container').forEach(c => {
-            c.classList.remove('is-open', 'has-active-filter');
-          });
-          document.querySelectorAll('.th-search-btn').forEach(b => b.classList.remove('has-filter'));
-          document.querySelectorAll('.th-empty-btn').forEach(b => b.classList.remove('is-active', 'has-filter'));
-          document.querySelectorAll('.th-tools-group').forEach(g => g.classList.remove('has-open-search'));
-          renderTableRows();
-        };
+        clearEmptyBtn.onclick = resetAllFilterState;
       }
       return;
     }
 
-    tbody.innerHTML = list.map(item => {
-      const isRecordIdActive = activeCellFilters.recordId === item.recordId;
-      const isSpentByActive = activeCellFilters.spentBy === item.spentBy;
-      const isCategoryActive = activeCellFilters.category === item.category;
-      const isAmountActive = activeCellFilters.amount === item.amount;
-      const isDateActive = activeCellFilters.date === item.date;
-      const isFileActive = activeCellFilters.file === item.file;
-
-      const recordIdHighlight = highlightMatch(item.recordId || '', [columnFilters.recordId, searchQuery]);
-      const spentByHighlight = highlightMatch(item.spentBy, [columnFilters.spentBy, searchQuery]);
-      const categoryHighlight = highlightMatch(item.category, [columnFilters.category, searchQuery]);
-      const amountHighlight = highlightMatch(item.amount, [columnFilters.amount, searchQuery]);
-      const dateHighlight = highlightMatch(item.date, [columnFilters.date, searchQuery]);
-      const fileHighlight = highlightMatch(item.file, [columnFilters.file, searchQuery]);
-
-      const buildCellHtml = (colId) => {
-        if (colId === 'recordId') {
-          return `
-            <td class="record-id-cell filterable-cell ${isRecordIdActive ? 'cell-filter-active' : ''}" data-col="recordId" data-val="${QrewUI.escapeHtml(item.recordId || '')}" title="Click to filter by ${QrewUI.escapeHtml(item.recordId || '')}">
-              <span class="record-id-badge">${recordIdHighlight}</span>
-            </td>
-          `;
-        }
-        if (colId === 'spentBy') {
-          return `
-            <td class="filterable-cell ${isSpentByActive ? 'cell-filter-active' : ''}" data-col="spentBy" data-val="${QrewUI.escapeHtml(item.spentBy)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.spentBy)}">
-              <span class="cell-text-interactive" data-action="details" data-type="Member" data-key="${QrewUI.escapeHtml(item.spentBy)}" title="Click to view details modal">${spentByHighlight}</span>
-            </td>
-          `;
-        }
-        if (colId === 'category') {
-          return `
-            <td class="filterable-cell ${isCategoryActive ? 'cell-filter-active' : ''}" data-col="category" data-val="${QrewUI.escapeHtml(item.category)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.category)}">
-              <span class="cell-text-interactive category-badge" data-action="details" data-type="Category" data-key="${QrewUI.escapeHtml(item.category)}" title="Click to view details modal">${categoryHighlight}</span>
-            </td>
-          `;
-        }
-        if (colId === 'amount') {
-          return `
-            <td class="filterable-cell ${isAmountActive ? 'cell-filter-active' : ''}" data-col="amount" data-val="${QrewUI.escapeHtml(item.amount)}" style="font-weight:700;font-family:var(--font-mono);font-size:13.5px;color:var(--color-text-primary);" title="Click to filter by ${QrewUI.escapeHtml(item.amount)}">
-              ${amountHighlight}
-            </td>
-          `;
-        }
-        if (colId === 'date') {
-          return `
-            <td class="filterable-cell ${isDateActive ? 'cell-filter-active' : ''}" data-col="date" data-val="${QrewUI.escapeHtml(item.date)}" style="color:var(--color-text-muted);font-size:13px;white-space:nowrap;" title="Click to filter by ${QrewUI.escapeHtml(item.date)}">
-              ${dateHighlight}
-            </td>
-          `;
-        }
-        if (colId === 'file') {
-          return `
-            <td class="filterable-cell ${isFileActive ? 'cell-filter-active' : ''}" data-col="file" data-val="${QrewUI.escapeHtml(item.file)}" title="Click cell to filter by ${QrewUI.escapeHtml(item.file)}">
-              <span class="cell-text-interactive file-badge" data-action="details" data-type="File" data-key="${QrewUI.escapeHtml(item.file)}" title="Click to view details modal">${fileHighlight}</span>
-            </td>
-          `;
-        }
-        return `
-          <td data-col="actions">
-            <div class="ui-table-actions">
-              <button class="btn-action-pill edit-btn" data-action="edit" data-id="${item.id}" title="Edit expense record">
-                ${QrewUI.getIcon('edit')}
-                <span>Edit</span>
-              </button>
-              ${item.archived ? `
-                <button class="btn-action-pill unarchive-btn" data-action="unarchive" data-id="${item.id}" title="Restore to Active records">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg>
-                <span>Unarchive</span>
-                </button>
-              ` : `
-                <button class="btn-action-pill archive-btn" data-action="archive" data-id="${item.id}" title="Archive expense record">
-                  ${QrewUI.getIcon('trash')}
-                  <span>Archive</span>
-                </button>
-              `}
-            </div>
-          </td>
-        `;
-      };
-
-      return `
-        <tr data-id="${item.id}">
-          ${columnOrder.map(buildCellHtml).join('')}
-        </tr>
-      `;
-    }).join('');
-
+    tbody.innerHTML = list.map(buildRecordRowHtml).join('');
     syncTableLayoutWidths();
-
-    // Attach Cell Click Event (Cell Area vs Text Link)
-    tbody.querySelectorAll('td.filterable-cell').forEach(td => {
-      td.addEventListener('click', (e) => {
-        // 1. Text Click -> Details Modal
-        const textTarget = e.target.closest('.cell-text-interactive');
-        if (textTarget) {
-          e.stopPropagation();
-          const key = textTarget.getAttribute('data-key');
-          const type = textTarget.getAttribute('data-type');
-          if (key && key !== '-') {
-            openDetailsModal(key, type);
-            return;
-          }
-        }
-
-        // 2. Cell Area Click -> Filter by this value and PUT TEXT IN THE COLUMN HEADING SEARCH BAR
-        const col = td.getAttribute('data-col');
-        const val = td.getAttribute('data-val');
-        if (!col || !val || val === '-') return;
-
-        const container = document.querySelector(`.th-search-container[data-col="${col}"]`);
-        const input = container ? container.querySelector('.th-search-input') : null;
-        const btn = container ? container.querySelector('.th-search-btn') : null;
-
-        if (activeCellFilters[col] === val || columnFilters[col] === val) {
-          // Toggle off this filter
-          activeCellFilters[col] = null;
-          columnFilters[col] = '';
-          openHeaderSearch[col] = false;
-          if (input) input.value = '';
-          if (container) {
-            container.classList.remove('is-open', 'has-active-filter');
-          }
-          if (btn) btn.classList.remove('has-filter');
-        } else {
-          // Toggle on: set filter & push text to header search bar!
-          activeCellFilters[col] = val;
-          columnFilters[col] = val;
-          openHeaderSearch[col] = true;
-          if (input) input.value = val;
-          if (container) {
-            container.classList.add('is-open', 'has-active-filter');
-          }
-          if (btn) btn.classList.add('has-filter');
-        }
-
-        const group = container ? container.closest('.th-tools-group') : null;
-        if (group) {
-          group.classList.toggle('has-open-search', Boolean(openHeaderSearch[col] || columnFilters[col]));
-        }
-
-        renderTableRows();
-      });
-    });
-
-    // Attach Edit & Archive / Unarchive Handlers
-    tbody.querySelectorAll('button[data-action="edit"]').forEach(btn => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-id');
-        openEditModal(id);
-      };
-    });
-
-    tbody.querySelectorAll('button[data-action="archive"]').forEach(btn => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-id');
-        archiveRecord(id);
-      };
-    });
-
-    tbody.querySelectorAll('button[data-action="unarchive"]').forEach(btn => {
-      btn.onclick = (e) => {
-        e.stopPropagation();
-        const id = btn.getAttribute('data-id');
-        unarchiveRecord(id);
-      };
-    });
+    bindRecordRowEvents(tbody);
   };
 
   // MS Excel Column Resizing Handler (Independent Column Resizing + Action Auto-Expand)
@@ -2101,6 +2890,13 @@
   };
 
   const renderTablePage = () => {
+    viewMode = 'list';
+    sortConfig = { ...DEFAULT_SORT_CONFIG };
+    groupBy = 'date';
+    amountRange = { min: '', max: '' };
+    expandedTree = { l1: null, l2: null, l3: null };
+    folderPath = [];
+
     Qrew.dom.mainContent.innerHTML = `
       <div class="ui-table-container">
         <!-- Top Action Bar Above View -->
@@ -2180,8 +2976,47 @@
           </div>
         </div>
 
-        <!-- Modern Data Table with Excel Column Resizing -->
-        <div class="ui-data-table-wrapper">
+        <!-- View Mode Bar (List / Tree / Folder) + Group By -->
+        <div class="ui-viewmode-toolbar">
+          <div class="ui-segmented-control ui-viewmode-control" role="tablist" aria-label="View Mode">
+            <button type="button" class="segmented-control-btn ${viewMode === 'list' ? 'active' : ''}" id="mode-btn-list" data-mode="list" title="List view">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              <span>List</span>
+            </button>
+            <button type="button" class="segmented-control-btn ${viewMode === 'tree' ? 'active' : ''}" id="mode-btn-tree" data-mode="tree" title="Tree view">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+              <span>Tree</span>
+            </button>
+            <button type="button" class="segmented-control-btn ${viewMode === 'folder' ? 'active' : ''}" id="mode-btn-folder" data-mode="folder" title="Folder view">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span>Folder</span>
+            </button>
+          </div>
+
+          <div class="ui-groupby-controls" id="ui-groupby-controls" style="display:${(viewMode === 'tree' || viewMode === 'folder') ? 'inline-flex' : 'none'};">
+            <div class="ui-amount-range-wrap" id="ui-amount-range-wrap" style="display:${groupBy === 'amount' ? 'inline-flex' : 'none'};">
+              <span class="amount-range-label">Range:</span>
+              <input type="number" step="any" class="amount-range-input" id="amount-range-min" placeholder="Min $" value="${QrewUI.escapeHtml(amountRange.min)}">
+              <span class="amount-range-sep">–</span>
+              <input type="number" step="any" class="amount-range-input" id="amount-range-max" placeholder="Max $" value="${QrewUI.escapeHtml(amountRange.max)}">
+              <button type="button" class="amount-range-clear-btn" id="btn-clear-amount-range" title="Clear amount range" style="display:${(amountRange.min || amountRange.max) ? 'inline-flex' : 'none'};">✕</button>
+            </div>
+
+            <div class="ui-groupby-dropdown-wrap" id="ui-groupby-dropdown-wrap">
+              <span class="sort-by-label">Group by:</span>
+              <button type="button" class="btn-sort-toggle" id="btn-groupby-toggle" aria-expanded="false" title="Group records">
+                <span id="current-groupby-label">${QrewUI.escapeHtml(GROUP_BY_OPTIONS.find(o => o.id === groupBy)?.label || 'Date')}</span>
+                <svg class="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+              <div class="ui-groupby-menu" id="ui-groupby-menu"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modern Data Table with Excel Column Resizing (List Mode) -->
+        <div class="ui-data-table-wrapper" id="expense-list-view">
           <table class="ui-data-table" id="expense-data-table">
             <thead>
               <tr>
@@ -2193,8 +3028,21 @@
             </tbody>
           </table>
         </div>
+
+        <!-- Tree View Mode -->
+        <div class="ui-tree-view" id="expense-tree-view" style="display:none;"></div>
+
+        <!-- Folder View Mode -->
+        <div class="ui-folder-view" id="expense-folder-view" style="display:none;"></div>
       </div>
     `;
+
+    // View Mode Switching Events (List / Tree / Folder)
+    ['list', 'tree', 'folder'].forEach(mode => {
+      const modeBtn = document.getElementById(`mode-btn-${mode}`);
+      if (modeBtn) modeBtn.onclick = () => switchViewMode(mode);
+    });
+    setupGroupByDropdown();
 
     // Search Input Event
     const searchInput = document.getElementById('expense-table-search');

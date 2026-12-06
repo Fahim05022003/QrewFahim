@@ -9,6 +9,72 @@ import type { DetailsModalEntry, ExpenseRecord } from "@/lib/types";
 
 type ColKey = "recordId" | "spentBy" | "category" | "amount" | "date" | "file";
 type AllColKey = ColKey | "actions";
+type ViewMode = "list" | "tree" | "folder";
+type GroupByKey = "date" | "spentBy" | "category" | "file" | "amount";
+
+const DEFAULT_SORT_CONFIG = {
+  id: "recordId-asc",
+  col: "recordId" as ColKey,
+  dir: "asc" as const,
+  label: "File ID (Asc) (default)",
+};
+
+const VIEW_MODE_OPTIONS: Array<{ id: ViewMode; label: string }> = [
+  { id: "list", label: "List" },
+  { id: "tree", label: "Tree" },
+  { id: "folder", label: "Folder" },
+];
+
+const GROUP_BY_OPTIONS: Array<{ id: GroupByKey; label: string }> = [
+  { id: "date", label: "Date" },
+  { id: "spentBy", label: "Spent By" },
+  { id: "category", label: "Category" },
+  { id: "file", label: "File" },
+  { id: "amount", label: "Amount" },
+];
+
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+interface DayGroupNode {
+  key: string;
+  label: string;
+  dayNum: number;
+  timestamp: number;
+  recordCount: number;
+  totalAmount: number;
+  items: ExpenseRecord[];
+}
+
+interface MonthGroupNode {
+  key: string;
+  label: string;
+  monthIndex: number;
+  recordCount: number;
+  totalAmount: number;
+  subDays: DayGroupNode[];
+}
+
+interface HierarchyGroupNode {
+  key: string;
+  label: string;
+  recordCount: number;
+  totalAmount: number;
+  subGroups?: MonthGroupNode[];
+  items?: ExpenseRecord[];
+}
 
 interface SortRowButton {
   id: string;
@@ -114,6 +180,261 @@ function isEmptyValue(val: unknown): boolean {
   if (val === null || val === undefined) return true;
   const str = String(val).trim();
   return str === "" || str === "-" || str === "—" || str === "N/A" || str === "None";
+}
+
+function parseExpenseDateParts(dateStr: string): {
+  year: string;
+  monthIndex: number;
+  monthName: string;
+  dayNum: number;
+  dateLabel: string;
+  timestamp: number;
+} {
+  const trimmed = String(dateStr || "").trim();
+  if (!trimmed || trimmed === "-") {
+    return { year: "Undated", monthIndex: -1, monthName: "Undated", dayNum: -1, dateLabel: "Undated", timestamp: 0 };
+  }
+  const isoMatch = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/.exec(trimmed);
+  if (isoMatch) {
+    const yNum = parseInt(isoMatch[1], 10);
+    const mIdx = Math.max(0, Math.min(11, parseInt(isoMatch[2], 10) - 1));
+    const dNum = isoMatch[3] ? parseInt(isoMatch[3], 10) : 1;
+    const dObj = new Date(yNum, mIdx, dNum);
+    const label = `${MONTH_NAMES[mIdx].slice(0, 3)} ${String(dNum).padStart(2, "0")}, ${yNum}`;
+    return { year: isoMatch[1], monthIndex: mIdx, monthName: MONTH_NAMES[mIdx], dayNum: dNum, dateLabel: label, timestamp: dObj.getTime() };
+  }
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    const mIdx = parsed.getMonth();
+    const dNum = parsed.getDate();
+    return {
+      year: String(parsed.getFullYear()),
+      monthIndex: mIdx,
+      monthName: MONTH_NAMES[mIdx],
+      dayNum: dNum,
+      dateLabel: trimmed,
+      timestamp: parsed.getTime(),
+    };
+  }
+  return { year: "Undated", monthIndex: -1, monthName: "Undated", dayNum: -1, dateLabel: trimmed, timestamp: 0 };
+}
+
+function getNumericAmount(item: ExpenseRecord): number {
+  if (item.numericAmount != null && !Number.isNaN(item.numericAmount)) return item.numericAmount;
+  return parseFloat(String(item.amount || "").replace(/[^0-9.]/g, "")) || 0;
+}
+
+function formatTotalCurrency(total: number): string {
+  return `$${total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function buildGroupedHierarchy(
+  rows: ExpenseRecord[],
+  groupBy: GroupByKey,
+  sortConfig: { col: ColKey; dir: "asc" | "desc" } | null,
+  amountRange: { min: string; max: string }
+): HierarchyGroupNode[] {
+  if (groupBy === "date") {
+    const dateDir: "asc" | "desc" = sortConfig?.col === "date" ? sortConfig.dir : "asc";
+    const yearMap = new Map<
+      string,
+      {
+        yearLabel: string;
+        totalAmount: number;
+        recordCount: number;
+        months: Map<
+          string,
+          {
+            key: string;
+            label: string;
+            monthIndex: number;
+            recordCount: number;
+            totalAmount: number;
+            days: Map<string, DayGroupNode>;
+          }
+        >;
+      }
+    >();
+
+    for (const item of rows) {
+      const { year, monthIndex, monthName, dayNum, dateLabel, timestamp } = parseExpenseDateParts(item.date);
+      const amt = getNumericAmount(item);
+
+      let yearEntry = yearMap.get(year);
+      if (!yearEntry) {
+        yearEntry = { yearLabel: year, totalAmount: 0, recordCount: 0, months: new Map() };
+        yearMap.set(year, yearEntry);
+      }
+      yearEntry.totalAmount += amt;
+      yearEntry.recordCount += 1;
+
+      const monthKey = monthIndex >= 0 ? `${year}::${String(monthIndex).padStart(2, "0")}` : `${year}::undated`;
+      let monthEntry = yearEntry.months.get(monthKey);
+      if (!monthEntry) {
+        monthEntry = {
+          key: `month::${monthKey}`,
+          label: monthName,
+          monthIndex,
+          recordCount: 0,
+          totalAmount: 0,
+          days: new Map(),
+        };
+        yearEntry.months.set(monthKey, monthEntry);
+      }
+      monthEntry.recordCount += 1;
+      monthEntry.totalAmount += amt;
+
+      const dayKey = dayNum >= 0 ? `${monthKey}::${String(dayNum).padStart(2, "0")}` : `${monthKey}::${dateLabel}`;
+      let dayEntry = monthEntry.days.get(dayKey);
+      if (!dayEntry) {
+        dayEntry = {
+          key: `day::${dayKey}`,
+          label: dateLabel,
+          dayNum,
+          timestamp,
+          recordCount: 0,
+          totalAmount: 0,
+          items: [],
+        };
+        monthEntry.days.set(dayKey, dayEntry);
+      }
+      dayEntry.items.push(item);
+      dayEntry.recordCount += 1;
+      dayEntry.totalAmount += amt;
+    }
+
+    return Array.from(yearMap.entries())
+      .sort(([yA], [yB]) => {
+        if (yA === "Undated") return 1;
+        if (yB === "Undated") return -1;
+        return sortConfig?.col === "date" && dateDir === "asc"
+          ? parseInt(yA, 10) - parseInt(yB, 10)
+          : parseInt(yB, 10) - parseInt(yA, 10);
+      })
+      .map(([yearKey, entry]) => ({
+        key: `year::${yearKey}`,
+        label: entry.yearLabel,
+        recordCount: entry.recordCount,
+        totalAmount: entry.totalAmount,
+        subGroups: Array.from(entry.months.values())
+          .sort((a, b) => {
+            if (a.monthIndex < 0) return 1;
+            if (b.monthIndex < 0) return -1;
+            return dateDir === "desc" ? b.monthIndex - a.monthIndex : a.monthIndex - b.monthIndex;
+          })
+          .map((m) => ({
+            key: m.key,
+            label: m.label,
+            monthIndex: m.monthIndex,
+            recordCount: m.recordCount,
+            totalAmount: m.totalAmount,
+            subDays: Array.from(m.days.values()).sort((a, b) => {
+              if (a.dayNum < 0) return 1;
+              if (b.dayNum < 0) return -1;
+              if (dateDir === "desc") {
+                return b.dayNum !== a.dayNum ? b.dayNum - a.dayNum : b.timestamp - a.timestamp;
+              }
+              return a.dayNum !== b.dayNum ? a.dayNum - b.dayNum : a.timestamp - b.timestamp;
+            }),
+          })),
+      }));
+  }
+
+  if (groupBy === "amount") {
+    const amtDir: "asc" | "desc" = sortConfig?.col === "amount" && sortConfig.dir === "desc" ? "desc" : "asc";
+    const minStr = amountRange.min.trim();
+    const maxStr = amountRange.max.trim();
+    const hasMin = minStr !== "" && !Number.isNaN(Number(minStr));
+    const hasMax = maxStr !== "" && !Number.isNaN(Number(maxStr));
+    const minVal = hasMin ? Number(minStr) : -Infinity;
+    const maxVal = hasMax ? Number(maxStr) : Infinity;
+
+    const sortByAmount = (arr: ExpenseRecord[]) =>
+      [...arr].sort((a, b) => {
+        const diff = getNumericAmount(a) - getNumericAmount(b);
+        return amtDir === "desc" ? -diff : diff;
+      });
+
+    if (hasMin || hasMax) {
+      const matched = sortByAmount(
+        rows.filter((item) => {
+          const amt = getNumericAmount(item);
+          return amt >= minVal && amt <= maxVal;
+        })
+      );
+      if (matched.length === 0) return [];
+      const rangeLabel =
+        hasMin && hasMax
+          ? `$${minVal.toLocaleString("en-US")} – $${maxVal.toLocaleString("en-US")}`
+          : hasMin
+          ? `$${minVal.toLocaleString("en-US")}+`
+          : `Up to $${maxVal.toLocaleString("en-US")}`;
+      const total = matched.reduce((acc, r) => acc + getNumericAmount(r), 0);
+      return [
+        {
+          key: `grp::amount::custom::${minStr}::${maxStr}`,
+          label: rangeLabel,
+          recordCount: matched.length,
+          totalAmount: total,
+          items: matched,
+        },
+      ];
+    }
+
+    const brackets = [
+      { key: "grp::amount::under-150", label: "Under $150", min: -Infinity, max: 149.9999 },
+      { key: "grp::amount::150-499", label: "$150 – $499", min: 150, max: 499.9999 },
+      { key: "grp::amount::500-plus", label: "$500+", min: 500, max: Infinity },
+    ];
+    const orderedBrackets = amtDir === "desc" ? [...brackets].reverse() : brackets;
+
+    const result: HierarchyGroupNode[] = [];
+    for (const br of orderedBrackets) {
+      const items = sortByAmount(
+        rows.filter((item) => {
+          const amt = getNumericAmount(item);
+          return amt >= br.min && amt <= br.max;
+        })
+      );
+      if (items.length === 0) continue;
+      result.push({
+        key: br.key,
+        label: br.label,
+        recordCount: items.length,
+        totalAmount: items.reduce((acc, r) => acc + getNumericAmount(r), 0),
+        items,
+      });
+    }
+    return result;
+  }
+
+  const groupMap = new Map<string, { label: string; isEmpty: boolean; totalAmount: number; items: ExpenseRecord[] }>();
+  for (const item of rows) {
+    const rawVal = String(item[groupBy] || "").trim();
+    const empty = isEmptyValue(rawVal);
+    const label = empty ? "(Empty)" : rawVal;
+    const key = empty ? "__EMPTY__" : label.toLowerCase();
+    let entry = groupMap.get(key);
+    if (!entry) {
+      entry = { label, isEmpty: empty, totalAmount: 0, items: [] };
+      groupMap.set(key, entry);
+    }
+    entry.totalAmount += getNumericAmount(item);
+    entry.items.push(item);
+  }
+
+  return Array.from(groupMap.entries())
+    .sort(([, a], [, b]) => {
+      if (a.isEmpty !== b.isEmpty) return a.isEmpty ? 1 : -1;
+      return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" });
+    })
+    .map(([, entry]) => ({
+      key: `grp::${groupBy}::${entry.label}`,
+      label: entry.label,
+      recordCount: entry.items.length,
+      totalAmount: entry.totalAmount,
+      items: entry.items,
+    }));
 }
 
 function renderHighlightedText(text: string, queries: string[]): React.ReactNode {
@@ -369,12 +690,9 @@ export function UiComponentsTableView() {
     date: false,
     file: false,
   });
-  const [sortConfig, setSortConfig] = useState<{ id: string; col: ColKey; dir: "asc" | "desc"; label: string } | null>({
-    id: "recordId-asc",
-    col: "recordId",
-    dir: "asc",
-    label: "File ID (Asc) (default)",
-  });
+  const [sortConfig, setSortConfig] = useState<{ id: string; col: ColKey; dir: "asc" | "desc"; label: string } | null>(() => ({
+    ...DEFAULT_SORT_CONFIG,
+  }));
   const [columnOrder, setColumnOrder] = useState<AllColKey[]>(() => TABLE_COLUMNS.map((c) => c.id));
   const [columnVisibility, setColumnVisibility] = useState<Record<AllColKey, boolean>>({
     recordId: true,
@@ -405,6 +723,16 @@ export function UiComponentsTableView() {
     anchorKey: string | null;
     style: React.CSSProperties;
   }>({ open: false, focusCol: null, anchorKey: null, style: {} });
+  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [groupBy, setGroupBy] = useState<GroupByKey>("date");
+  const [amountRange, setAmountRange] = useState<{ min: string; max: string }>({ min: "", max: "" });
+  const [groupByMenuOpen, setGroupByMenuOpen] = useState(false);
+  const [expandedTree, setExpandedTree] = useState<{ l1: string | null; l2: string | null; l3: string | null }>({
+    l1: null,
+    l2: null,
+    l3: null,
+  });
+  const [folderPath, setFolderPath] = useState<string[]>([]);
   const [colFilterMenuState, setColFilterMenuState] = useState<{
     open: boolean;
     col: ColKey | null;
@@ -416,6 +744,7 @@ export function UiComponentsTableView() {
   const tableRef = useRef<HTMLTableElement | null>(null);
   const viewWrapRef = useRef<HTMLDivElement | null>(null);
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
+  const groupByWrapRef = useRef<HTMLDivElement | null>(null);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
   const colFilterMenuRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef(false);
@@ -559,6 +888,9 @@ export function UiComponentsTableView() {
       if (viewWrapRef.current && !viewWrapRef.current.contains(target) && !justDraggedRef.current) {
         setViewMenuOpen(false);
       }
+      if (groupByWrapRef.current && !groupByWrapRef.current.contains(target)) {
+        setGroupByMenuOpen(false);
+      }
       if (sortMenuState.open) {
         const insideSortMenu = sortMenuRef.current?.contains(target);
         const insideSortBtn = target.closest("#btn-sort-toggle, .th-sort-btn, .th-title-text");
@@ -604,6 +936,7 @@ export function UiComponentsTableView() {
       if (e.key === "Escape") {
         setDetailsModalData(null);
         setViewMenuOpen(false);
+        setGroupByMenuOpen(false);
         setSortMenuState((prev) => ({ ...prev, open: false, anchorKey: null }));
         setColFilterMenuState((prev) => ({ ...prev, open: false, col: null }));
       }
@@ -655,6 +988,7 @@ export function UiComponentsTableView() {
     const posStyle = computeFloatingPosStyle(thEl, menuWidth);
     setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
     setViewMenuOpen(false);
+    setGroupByMenuOpen(false);
     setColFilterMenuState({ open: true, col, style: posStyle });
   }, []);
 
@@ -668,6 +1002,7 @@ export function UiComponentsTableView() {
       const posStyle = computeFloatingPosStyle(anchorEl, 312);
       setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
       setViewMenuOpen(false);
+      setGroupByMenuOpen(false);
       setSortMenuState({ open: true, focusCol, anchorKey, style: posStyle });
     },
     [sortMenuState.open, sortMenuState.anchorKey]
@@ -894,13 +1229,17 @@ export function UiComponentsTableView() {
   };
 
   const sortMenuGroups = useMemo<SortMenuEntry[]>(() => {
+    const orderedGroups = columnOrder
+      .map((colId) => SORT_ROW_GROUPS.find((g) => g.col === colId))
+      .filter((g): g is SortRowGroup => Boolean(g));
+
     if (!sortMenuState.focusCol) {
-      return [...SORT_ROW_GROUPS];
+      return orderedGroups;
     }
-    const focusGroup = SORT_ROW_GROUPS.filter((g) => g.col === sortMenuState.focusCol);
-    const otherGroups = SORT_ROW_GROUPS.filter((g) => g.col !== sortMenuState.focusCol);
+    const focusGroup = orderedGroups.filter((g) => g.col === sortMenuState.focusCol);
+    const otherGroups = orderedGroups.filter((g) => g.col !== sortMenuState.focusCol);
     return [...focusGroup, { isDivider: true, id: "div1" }, ...otherGroups];
-  }, [sortMenuState.focusCol]);
+  }, [sortMenuState.focusCol, columnOrder]);
 
   const colFilterMenuItems = useMemo(() => {
     const col = colFilterMenuState.col;
@@ -923,6 +1262,277 @@ export function UiComponentsTableView() {
 
   const totalCount = currentTab === "active" ? activeCount : archivedCount;
   const tabName = currentTab === "active" ? "active" : "archived";
+  const groupedHierarchy = useMemo(
+    () => buildGroupedHierarchy(list, groupBy, sortConfig, amountRange),
+    [list, groupBy, sortConfig, amountRange]
+  );
+  const activeGroupByLabel = GROUP_BY_OPTIONS.find((g) => g.id === groupBy)?.label || "Date";
+  const hasAmountRange = Boolean(amountRange.min.trim() || amountRange.max.trim());
+
+  const switchViewMode = (nextMode: ViewMode) => {
+    if (nextMode === viewMode) return;
+    setViewMode(nextMode);
+    setSortConfig({ ...DEFAULT_SORT_CONFIG });
+    setGroupBy("date");
+    setAmountRange({ min: "", max: "" });
+    setExpandedTree({ l1: null, l2: null, l3: null });
+    setFolderPath([]);
+    setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
+    setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
+    setViewMenuOpen(false);
+    setGroupByMenuOpen(false);
+  };
+
+  const filterVisibleTreeNodes = <T extends { key: string }>(items: T[], expandedKey: string | null): T[] => {
+    if (!expandedKey) return items;
+    const match = items.filter((item) => item.key === expandedKey);
+    return match.length > 0 ? match : items;
+  };
+
+  const toggleTreeLevel = (level: 1 | 2 | 3, key: string) => {
+    setExpandedTree((prev) => {
+      if (level === 1) {
+        return prev.l1 === key ? { l1: null, l2: null, l3: null } : { l1: key, l2: null, l3: null };
+      }
+      if (level === 2) {
+        return prev.l2 === key ? { ...prev, l2: null, l3: null } : { ...prev, l2: key, l3: null };
+      }
+      return prev.l3 === key ? { ...prev, l3: null } : { ...prev, l3: key };
+    });
+  };
+
+  const renderRecordRow = (item: ExpenseRecord) => (
+    <tr key={item.id} data-id={item.id}>
+      {orderedColumns.map((col) => {
+        if (!columnVisibility[col.id]) return null;
+        if (col.id === "recordId") {
+          return (
+            <td
+              key="recordId"
+              className={`record-id-cell filterable-cell${activeCellFilters.recordId === item.recordId ? " cell-filter-active" : ""}`}
+              data-col="recordId"
+              title={`Click to filter by ${item.recordId}`}
+              onClick={() => handleCellClick("recordId", item.recordId)}
+            >
+              <span className="record-id-badge">
+                {renderHighlightedText(item.recordId, [columnFilters.recordId, searchQuery])}
+              </span>
+            </td>
+          );
+        }
+        if (col.id === "spentBy") {
+          return (
+            <td
+              key="spentBy"
+              className={`filterable-cell${activeCellFilters.spentBy === item.spentBy ? " cell-filter-active" : ""}`}
+              data-col="spentBy"
+              title={`Click cell to filter by ${item.spentBy}`}
+              onClick={() => handleCellClick("spentBy", item.spentBy)}
+            >
+              <span
+                className="cell-text-interactive"
+                data-action="details"
+                data-type="Member"
+                data-key={item.spentBy}
+                title="Click to view details modal"
+                onClick={(e) => {
+                  if (item.spentBy && item.spentBy !== "-") {
+                    e.stopPropagation();
+                    openDetails(item.spentBy, "Member");
+                  }
+                }}
+              >
+                {renderHighlightedText(item.spentBy, [columnFilters.spentBy, searchQuery])}
+              </span>
+            </td>
+          );
+        }
+        if (col.id === "category") {
+          return (
+            <td
+              key="category"
+              className={`filterable-cell${activeCellFilters.category === item.category ? " cell-filter-active" : ""}`}
+              data-col="category"
+              title={`Click cell to filter by ${item.category}`}
+              onClick={() => handleCellClick("category", item.category)}
+            >
+              <span
+                className="cell-text-interactive category-badge"
+                data-action="details"
+                data-type="Category"
+                data-key={item.category}
+                title="Click to view details modal"
+                onClick={(e) => {
+                  if (item.category && item.category !== "-") {
+                    e.stopPropagation();
+                    openDetails(item.category, "Category");
+                  }
+                }}
+              >
+                {renderHighlightedText(item.category, [columnFilters.category, searchQuery])}
+              </span>
+            </td>
+          );
+        }
+        if (col.id === "amount") {
+          return (
+            <td
+              key="amount"
+              className={`filterable-cell${activeCellFilters.amount === item.amount ? " cell-filter-active" : ""}`}
+              data-col="amount"
+              style={{ fontWeight: 700, fontFamily: "var(--font-mono)", fontSize: "13.5px", color: "var(--color-text-primary)" }}
+              title={`Click to filter by ${item.amount}`}
+              onClick={() => handleCellClick("amount", item.amount)}
+            >
+              {renderHighlightedText(item.amount, [columnFilters.amount, searchQuery])}
+            </td>
+          );
+        }
+        if (col.id === "date") {
+          return (
+            <td
+              key="date"
+              className={`filterable-cell${activeCellFilters.date === item.date ? " cell-filter-active" : ""}`}
+              data-col="date"
+              style={{ color: "var(--color-text-muted)", fontSize: "13px", whiteSpace: "nowrap" }}
+              title={`Click to filter by ${item.date}`}
+              onClick={() => handleCellClick("date", item.date)}
+            >
+              {renderHighlightedText(item.date, [columnFilters.date, searchQuery])}
+            </td>
+          );
+        }
+        if (col.id === "file") {
+          return (
+            <td
+              key="file"
+              className={`filterable-cell${activeCellFilters.file === item.file ? " cell-filter-active" : ""}`}
+              data-col="file"
+              title={`Click cell to filter by ${item.file}`}
+              onClick={() => handleCellClick("file", item.file)}
+            >
+              <span
+                className="cell-text-interactive file-badge"
+                data-action="details"
+                data-type="File"
+                data-key={item.file}
+                title="Click to view details modal"
+                onClick={(e) => {
+                  if (item.file && item.file !== "-") {
+                    e.stopPropagation();
+                    openDetails(item.file, "File");
+                  }
+                }}
+              >
+                {renderHighlightedText(item.file, [columnFilters.file, searchQuery])}
+              </span>
+            </td>
+          );
+        }
+        return (
+          <td key="actions" data-col="actions" className={isActionsExpanded && viewMode === "list" ? "is-actions-expanded" : undefined}>
+            <div className="ui-table-actions">
+              <button
+                type="button"
+                className="btn-action-pill edit-btn"
+                data-action="edit"
+                title="Edit expense record"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEditRecordModal(item);
+                }}
+              >
+                <QrewIcon name="edit" />
+                <span>Edit</span>
+              </button>
+              {item.archived ? (
+                <button
+                  type="button"
+                  className="btn-action-pill unarchive-btn"
+                  data-action="unarchive"
+                  title="Restore to Active records"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleUnarchiveRecord(item);
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                    <path d="M21 3v5h-5" />
+                    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                    <path d="M3 21v-5h5" />
+                  </svg>
+                  <span>Unarchive</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-action-pill archive-btn"
+                  data-action="archive"
+                  title="Archive expense record"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleArchiveRecord(item);
+                  }}
+                >
+                  <QrewIcon name="trash" />
+                  <span>Archive</span>
+                </button>
+              )}
+            </div>
+          </td>
+        );
+      })}
+    </tr>
+  );
+
+  const renderNestedRecordsTable = (rows: ExpenseRecord[]) => (
+    <table className="ui-data-table ui-nested-table">
+      <thead>
+        <tr>
+          {orderedColumns.map((col) => {
+            if (!columnVisibility[col.id]) return null;
+            return (
+              <th key={col.id} data-col={col.id}>
+                <div className="th-header-inner">
+                  <span className="th-title-text">{col.label}</span>
+                </div>
+              </th>
+            );
+          })}
+        </tr>
+      </thead>
+      <tbody>{rows.map((item) => renderRecordRow(item))}</tbody>
+    </table>
+  );
+
+  const renderEmptyStateCard = () =>
+    currentTab === "archived" && !hasAnyFilter ? (
+      <div className="ui-tree-empty-card">
+        <div style={{ fontSize: "26px", marginBottom: "8px" }}>📦</div>
+        <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
+          No archived records
+        </div>
+        <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
+          Records archived from the Active tab will appear here. You can unarchive them anytime.
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" id="btn-switch-to-active" onClick={() => setCurrentTab("active")}>
+          Go to Active Records
+        </button>
+      </div>
+    ) : (
+      <div className="ui-tree-empty-card">
+        <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
+          No matching records found
+        </div>
+        <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
+          Try clearing cell filters or search queries
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" id="btn-clear-search-empty" onClick={resetAllFilters}>
+          Reset All Filters
+        </button>
+      </div>
+    );
 
   const renderTh = (colKey: ColKey, label: string) => {
     if (!columnVisibility[colKey]) return null;
@@ -1140,7 +1750,10 @@ export function UiComponentsTableView() {
               data-tab="active"
               id="tab-btn-active"
               title="View Active Clients"
-              onClick={() => setCurrentTab("active")}
+              onClick={() => {
+                setCurrentTab("active");
+                setFolderPath([]);
+              }}
             >
               <span>Active Clients</span>
             </button>
@@ -1150,7 +1763,10 @@ export function UiComponentsTableView() {
               data-tab="archived"
               id="tab-btn-archived"
               title="View Archived"
-              onClick={() => setCurrentTab("archived")}
+              onClick={() => {
+                setCurrentTab("archived");
+                setFolderPath([]);
+              }}
             >
               <span>Archived</span>
             </button>
@@ -1218,6 +1834,7 @@ export function UiComponentsTableView() {
                 e.stopPropagation();
                 setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
                 setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
+                setGroupByMenuOpen(false);
                 setViewMenuOpen((prev) => !prev);
               }}
             >
@@ -1304,270 +1921,540 @@ export function UiComponentsTableView() {
         </div>
       </div>
 
-      {/* Data Table */}
-      <div className="ui-data-table-wrapper" ref={wrapperRef}>
-        <table
-          ref={tableRef}
-          className="ui-data-table"
-          id="expense-data-table"
-          style={{ width: totalTableWidth > 0 ? `${totalTableWidth}px` : undefined, minWidth: 0 }}
-        >
-          <thead>
-            <tr>
-              {orderedColumns.map((col) => {
-                if (col.id !== "actions") {
-                  return renderTh(col.id, col.label);
-                }
-                if (!columnVisibility.actions) return null;
-                return (
-                  <th
-                    key="actions"
-                    className={`resizable-th${isActionsExpanded ? " is-actions-expanded" : ""}`}
-                    data-col="actions"
-                    style={{
-                      width: `${effectiveActionsWidth}px`,
-                      minWidth: `${effectiveActionsWidth}px`,
-                      maxWidth: `${effectiveActionsWidth}px`,
+      {/* View Mode Bar (List / Tree / Folder) + Group By */}
+      <div className="ui-viewmode-toolbar">
+        <div className="ui-segmented-control ui-viewmode-control" role="tablist" aria-label="View Mode">
+          {VIEW_MODE_OPTIONS.map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              id={`mode-btn-${mode.id}`}
+              data-mode={mode.id}
+              className={`segmented-control-btn${viewMode === mode.id ? " active" : ""}`}
+              title={`${mode.label} view`}
+              onClick={() => switchViewMode(mode.id)}
+            >
+              {mode.id === "list" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="8" y1="6" x2="21" y2="6" />
+                  <line x1="8" y1="12" x2="21" y2="12" />
+                  <line x1="8" y1="18" x2="21" y2="18" />
+                  <line x1="3" y1="6" x2="3.01" y2="6" />
+                  <line x1="3" y1="12" x2="3.01" y2="12" />
+                  <line x1="3" y1="18" x2="3.01" y2="18" />
+                </svg>
+              ) : mode.id === "tree" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M6 3v12" />
+                  <circle cx="18" cy="6" r="3" />
+                  <circle cx="6" cy="18" r="3" />
+                  <path d="M18 9a9 9 0 0 1-9 9" />
+                </svg>
+              ) : (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+              )}
+              <span>{mode.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {viewMode === "tree" || viewMode === "folder" ? (
+          <div className="ui-groupby-controls">
+            {groupBy === "amount" ? (
+              <div className="ui-amount-range-wrap" id="ui-amount-range-wrap">
+                <span className="amount-range-label">Range:</span>
+                <input
+                  type="number"
+                  step="any"
+                  className="amount-range-input"
+                  id="amount-range-min"
+                  placeholder="Min $"
+                  value={amountRange.min}
+                  onChange={(e) => {
+                    const nextMin = e.target.value;
+                    setAmountRange((prev) => ({ ...prev, min: nextMin }));
+                    setExpandedTree({ l1: null, l2: null, l3: null });
+                    setFolderPath([]);
+                  }}
+                />
+                <span className="amount-range-sep">–</span>
+                <input
+                  type="number"
+                  step="any"
+                  className="amount-range-input"
+                  id="amount-range-max"
+                  placeholder="Max $"
+                  value={amountRange.max}
+                  onChange={(e) => {
+                    const nextMax = e.target.value;
+                    setAmountRange((prev) => ({ ...prev, max: nextMax }));
+                    setExpandedTree({ l1: null, l2: null, l3: null });
+                    setFolderPath([]);
+                  }}
+                />
+                {hasAmountRange ? (
+                  <button
+                    type="button"
+                    className="amount-range-clear-btn"
+                    id="btn-clear-amount-range"
+                    title="Clear amount range"
+                    onClick={() => {
+                      setAmountRange({ min: "", max: "" });
+                      setExpandedTree({ l1: null, l2: null, l3: null });
+                      setFolderPath([]);
                     }}
                   >
-                    <div className="th-header-inner">
-                      <span className="th-title-text">Action</span>
-                    </div>
-                    <div
-                      className={`col-resizer${resizingCol === "actions" ? " resizing" : ""}`}
-                      title="Drag to resize column (double-click to reset)"
-                      onMouseDown={(e) => handleResizerMouseDown(e, "actions")}
-                      onDoubleClick={(e) => handleResizerDoubleClick(e, "actions")}
-                    />
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
+                    ✕
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
-          <tbody id="expense-table-body">
-            {list.length === 0 ? (
-              currentTab === "archived" && !hasAnyFilter ? (
-                <tr>
-                  <td colSpan={orderedColumns.filter((c) => columnVisibility[c.id] !== false).length || 1} style={{ textAlign: "center", padding: "48px 20px" }}>
-                    <div style={{ fontSize: "26px", marginBottom: "8px" }}>📦</div>
-                    <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
-                      No archived records
+            <div className="ui-groupby-dropdown-wrap" ref={groupByWrapRef}>
+              <span className="sort-by-label">Group by:</span>
+              <button
+                type="button"
+                className={`btn-sort-toggle${groupByMenuOpen ? " is-active" : ""}`}
+                id="btn-groupby-toggle"
+                aria-expanded={groupByMenuOpen}
+                title="Group records"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
+                  setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
+                  setViewMenuOpen(false);
+                  setGroupByMenuOpen((prev) => !prev);
+                }}
+              >
+                <span id="current-groupby-label">{activeGroupByLabel}</span>
+                <svg className="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+
+              <div className={`ui-groupby-menu${groupByMenuOpen ? " is-open" : ""}`} id="ui-groupby-menu">
+                {GROUP_BY_OPTIONS.map((opt) => {
+                  const isSelected = groupBy === opt.id;
+                  return (
+                    <div
+                      key={opt.id}
+                      className={`sort-menu-item${isSelected ? " is-active" : ""}`}
+                      data-groupby={opt.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setGroupBy(opt.id);
+                        setGroupByMenuOpen(false);
+                        setExpandedTree({ l1: null, l2: null, l3: null });
+                        setFolderPath([]);
+                        if (opt.id !== "amount") {
+                          setAmountRange({ min: "", max: "" });
+                        }
+                      }}
+                    >
+                      <span className="sort-item-label">{opt.label}</span>
+                      <span className="sort-item-check">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      </span>
                     </div>
-                    <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
-                      Records archived from the Active tab will appear here. You can unarchive them anytime.
-                    </div>
-                    <button type="button" className="btn btn-secondary btn-sm" id="btn-switch-to-active" onClick={() => setCurrentTab("active")}>
-                      Go to Active Records
-                    </button>
-                  </td>
-                </tr>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Main Content Area: List Table | Tree View | Folder View */}
+      {viewMode === "list" ? (
+        <div className="ui-data-table-wrapper" ref={wrapperRef}>
+          <table
+            ref={tableRef}
+            className="ui-data-table"
+            id="expense-data-table"
+            style={{ width: totalTableWidth > 0 ? `${totalTableWidth}px` : undefined, minWidth: 0 }}
+          >
+            <thead>
+              <tr>
+                {orderedColumns.map((col) => {
+                  if (col.id !== "actions") {
+                    return renderTh(col.id, col.label);
+                  }
+                  if (!columnVisibility.actions) return null;
+                  return (
+                    <th
+                      key="actions"
+                      className={`resizable-th${isActionsExpanded ? " is-actions-expanded" : ""}`}
+                      data-col="actions"
+                      style={{
+                        width: `${effectiveActionsWidth}px`,
+                        minWidth: `${effectiveActionsWidth}px`,
+                        maxWidth: `${effectiveActionsWidth}px`,
+                      }}
+                    >
+                      <div className="th-header-inner">
+                        <span className="th-title-text">Action</span>
+                      </div>
+                      <div
+                        className={`col-resizer${resizingCol === "actions" ? " resizing" : ""}`}
+                        title="Drag to resize column (double-click to reset)"
+                        onMouseDown={(e) => handleResizerMouseDown(e, "actions")}
+                        onDoubleClick={(e) => handleResizerDoubleClick(e, "actions")}
+                      />
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+
+            <tbody id="expense-table-body">
+              {list.length === 0 ? (
+                currentTab === "archived" && !hasAnyFilter ? (
+                  <tr>
+                    <td colSpan={orderedColumns.filter((c) => columnVisibility[c.id] !== false).length || 1} style={{ textAlign: "center", padding: "48px 20px" }}>
+                      <div style={{ fontSize: "26px", marginBottom: "8px" }}>📦</div>
+                      <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
+                        No archived records
+                      </div>
+                      <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
+                        Records archived from the Active tab will appear here. You can unarchive them anytime.
+                      </div>
+                      <button type="button" className="btn btn-secondary btn-sm" id="btn-switch-to-active" onClick={() => setCurrentTab("active")}>
+                        Go to Active Records
+                      </button>
+                    </td>
+                  </tr>
+                ) : (
+                  <tr>
+                    <td colSpan={orderedColumns.filter((c) => columnVisibility[c.id] !== false).length || 1} style={{ textAlign: "center", padding: "48px 20px" }}>
+                      <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
+                        No matching records found
+                      </div>
+                      <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
+                        Try clearing cell filters or search queries
+                      </div>
+                      <button type="button" className="btn btn-secondary btn-sm" id="btn-clear-search-empty" onClick={resetAllFilters}>
+                        Reset All Filters
+                      </button>
+                    </td>
+                  </tr>
+                )
               ) : (
-                <tr>
-                  <td colSpan={orderedColumns.filter((c) => columnVisibility[c.id] !== false).length || 1} style={{ textAlign: "center", padding: "48px 20px" }}>
-                    <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
-                      No matching records found
+                list.map((item) => renderRecordRow(item))
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : viewMode === "tree" ? (
+        <div className="ui-tree-view" id="expense-tree-view">
+          {list.length === 0 ? (
+            renderEmptyStateCard()
+          ) : groupedHierarchy.length === 0 ? (
+            <div className="ui-tree-empty-card">
+              <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
+                No records in this amount range
+              </div>
+              <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
+                Adjust or clear the Min/Max amount range to view records
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setAmountRange({ min: "", max: "" })}
+              >
+                Clear Amount Range
+              </button>
+            </div>
+          ) : (
+            filterVisibleTreeNodes(groupedHierarchy, expandedTree.l1).map((node) => {
+              const isExpanded = expandedTree.l1 === node.key;
+              const subCountLabel = node.subGroups
+                ? `${node.subGroups.length} ${node.subGroups.length === 1 ? "month" : "months"} · ${node.recordCount} ${node.recordCount === 1 ? "record" : "records"}`
+                : `${node.recordCount} ${node.recordCount === 1 ? "record" : "records"}`;
+
+              return (
+                <div key={node.key} className="ui-tree-node-card" data-tree-key={node.key}>
+                  <button
+                    type="button"
+                    className={`ui-tree-row-btn${isExpanded ? " is-expanded" : ""}`}
+                    onClick={() => toggleTreeLevel(1, node.key)}
+                  >
+                    <div className="ui-tree-row-left">
+                      <span className="ui-tree-chevron">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                      </span>
+                      <span className="ui-tree-node-icon">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M6 3v12" />
+                          <circle cx="18" cy="6" r="3" />
+                          <circle cx="6" cy="18" r="3" />
+                          <path d="M18 9a9 9 0 0 1-9 9" />
+                        </svg>
+                      </span>
+                      <span className="ui-tree-node-title">{node.label}</span>
                     </div>
-                    <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
-                      Try clearing cell filters or search queries
+                    <div className="ui-tree-row-right">
+                      <span className="ui-tree-count-pill">{subCountLabel}</span>
+                      <span className="ui-tree-total-pill">{formatTotalCurrency(node.totalAmount)}</span>
                     </div>
-                    <button type="button" className="btn btn-secondary btn-sm" id="btn-clear-search-empty" onClick={resetAllFilters}>
-                      Reset All Filters
-                    </button>
-                  </td>
-                </tr>
-              )
-            ) : (
-              list.map((item) => {
-                return (
-                  <tr key={item.id} data-id={item.id}>
-                    {orderedColumns.map((col) => {
-                      if (!columnVisibility[col.id]) return null;
-                      if (col.id === "recordId") {
-                        return (
-                          <td
-                            key="recordId"
-                            className={`record-id-cell filterable-cell${activeCellFilters.recordId === item.recordId ? " cell-filter-active" : ""}`}
-                            data-col="recordId"
-                            title={`Click to filter by ${item.recordId}`}
-                            onClick={() => handleCellClick("recordId", item.recordId)}
-                          >
-                            <span className="record-id-badge">
-                              {renderHighlightedText(item.recordId, [columnFilters.recordId, searchQuery])}
-                            </span>
-                          </td>
-                        );
-                      }
-                      if (col.id === "spentBy") {
-                        return (
-                          <td
-                            key="spentBy"
-                            className={`filterable-cell${activeCellFilters.spentBy === item.spentBy ? " cell-filter-active" : ""}`}
-                            data-col="spentBy"
-                            title={`Click cell to filter by ${item.spentBy}`}
-                            onClick={() => handleCellClick("spentBy", item.spentBy)}
-                          >
-                            <span
-                              className="cell-text-interactive"
-                              data-action="details"
-                              data-type="Member"
-                              data-key={item.spentBy}
-                              title="Click to view details modal"
-                              onClick={(e) => {
-                                if (item.spentBy && item.spentBy !== "-") {
-                                  e.stopPropagation();
-                                  openDetails(item.spentBy, "Member");
-                                }
-                              }}
-                            >
-                              {renderHighlightedText(item.spentBy, [columnFilters.spentBy, searchQuery])}
-                            </span>
-                          </td>
-                        );
-                      }
-                      if (col.id === "category") {
-                        return (
-                          <td
-                            key="category"
-                            className={`filterable-cell${activeCellFilters.category === item.category ? " cell-filter-active" : ""}`}
-                            data-col="category"
-                            title={`Click cell to filter by ${item.category}`}
-                            onClick={() => handleCellClick("category", item.category)}
-                          >
-                            <span
-                              className="cell-text-interactive category-badge"
-                              data-action="details"
-                              data-type="Category"
-                              data-key={item.category}
-                              title="Click to view details modal"
-                              onClick={(e) => {
-                                if (item.category && item.category !== "-") {
-                                  e.stopPropagation();
-                                  openDetails(item.category, "Category");
-                                }
-                              }}
-                            >
-                              {renderHighlightedText(item.category, [columnFilters.category, searchQuery])}
-                            </span>
-                          </td>
-                        );
-                      }
-                      if (col.id === "amount") {
-                        return (
-                          <td
-                            key="amount"
-                            className={`filterable-cell${activeCellFilters.amount === item.amount ? " cell-filter-active" : ""}`}
-                            data-col="amount"
-                            style={{ fontWeight: 700, fontFamily: "var(--font-mono)", fontSize: "13.5px", color: "var(--color-text-primary)" }}
-                            title={`Click to filter by ${item.amount}`}
-                            onClick={() => handleCellClick("amount", item.amount)}
-                          >
-                            {renderHighlightedText(item.amount, [columnFilters.amount, searchQuery])}
-                          </td>
-                        );
-                      }
-                      if (col.id === "date") {
-                        return (
-                          <td
-                            key="date"
-                            className={`filterable-cell${activeCellFilters.date === item.date ? " cell-filter-active" : ""}`}
-                            data-col="date"
-                            style={{ color: "var(--color-text-muted)", fontSize: "13px", whiteSpace: "nowrap" }}
-                            title={`Click to filter by ${item.date}`}
-                            onClick={() => handleCellClick("date", item.date)}
-                          >
-                            {renderHighlightedText(item.date, [columnFilters.date, searchQuery])}
-                          </td>
-                        );
-                      }
-                      if (col.id === "file") {
-                        return (
-                          <td
-                            key="file"
-                            className={`filterable-cell${activeCellFilters.file === item.file ? " cell-filter-active" : ""}`}
-                            data-col="file"
-                            title={`Click cell to filter by ${item.file}`}
-                            onClick={() => handleCellClick("file", item.file)}
-                          >
-                            <span
-                              className="cell-text-interactive file-badge"
-                              data-action="details"
-                              data-type="File"
-                              data-key={item.file}
-                              title="Click to view details modal"
-                              onClick={(e) => {
-                                if (item.file && item.file !== "-") {
-                                  e.stopPropagation();
-                                  openDetails(item.file, "File");
-                                }
-                              }}
-                            >
-                              {renderHighlightedText(item.file, [columnFilters.file, searchQuery])}
-                            </span>
-                          </td>
-                        );
-                      }
-                      return (
-                        <td key="actions" data-col="actions" className={isActionsExpanded ? "is-actions-expanded" : undefined}>
-                          <div className="ui-table-actions">
-                            <button
-                              type="button"
-                              className="btn-action-pill edit-btn"
-                              data-action="edit"
-                              title="Edit expense record"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openEditRecordModal(item);
-                              }}
-                            >
-                              <QrewIcon name="edit" />
-                              <span>Edit</span>
-                            </button>
-                            {item.archived ? (
+                  </button>
+
+                  {isExpanded ? (
+                    node.subGroups ? (
+                      <div className="ui-tree-children">
+                        {filterVisibleTreeNodes(node.subGroups, expandedTree.l2).map((sub) => {
+                          const isSubExpanded = expandedTree.l2 === sub.key;
+                          return (
+                            <div key={sub.key} className="ui-tree-subnode-card" data-tree-key={sub.key}>
                               <button
                                 type="button"
-                                className="btn-action-pill unarchive-btn"
-                                data-action="unarchive"
-                                title="Restore to Active records"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleUnarchiveRecord(item);
-                                }}
+                                className={`ui-tree-row-btn ui-tree-subrow-btn${isSubExpanded ? " is-expanded" : ""}`}
+                                onClick={() => toggleTreeLevel(2, sub.key)}
                               >
-                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                  <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-                                  <path d="M21 3v5h-5" />
-                                  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-                                  <path d="M3 21v-5h5" />
-                                </svg>
-                                <span>Unarchive</span>
+                                <div className="ui-tree-row-left">
+                                  <span className="ui-tree-chevron">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                      <polyline points="9 18 15 12 9 6" />
+                                    </svg>
+                                  </span>
+                                  <span className="ui-tree-node-icon">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                      <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                                      <line x1="16" y1="2" x2="16" y2="6" />
+                                      <line x1="8" y1="2" x2="8" y2="6" />
+                                      <line x1="3" y1="10" x2="21" y2="10" />
+                                    </svg>
+                                  </span>
+                                  <span className="ui-tree-node-title">{sub.label}</span>
+                                </div>
+                                <div className="ui-tree-row-right">
+                                  <span className="ui-tree-count-pill">
+                                    {sub.subDays.length} {sub.subDays.length === 1 ? "date" : "dates"} · {sub.recordCount} {sub.recordCount === 1 ? "record" : "records"}
+                                  </span>
+                                  <span className="ui-tree-total-pill">{formatTotalCurrency(sub.totalAmount)}</span>
+                                </div>
                               </button>
+                              {isSubExpanded ? (
+                                <div className="ui-tree-l3-children">
+                                  {filterVisibleTreeNodes(sub.subDays, expandedTree.l3).map((day) => {
+                                    const isDayExpanded = expandedTree.l3 === day.key;
+                                    return (
+                                      <div key={day.key} className="ui-tree-leaf-node-card" data-tree-key={day.key}>
+                                        <button
+                                          type="button"
+                                          className={`ui-tree-row-btn ui-tree-leaf-row-btn${isDayExpanded ? " is-expanded" : ""}`}
+                                          onClick={() => toggleTreeLevel(3, day.key)}
+                                        >
+                                          <div className="ui-tree-row-left">
+                                            <span className="ui-tree-chevron">
+                                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <polyline points="9 18 15 12 9 6" />
+                                              </svg>
+                                            </span>
+                                            <span className="ui-tree-node-title" style={{ fontSize: "13px" }}>
+                                              {day.label}
+                                            </span>
+                                          </div>
+                                          <div className="ui-tree-row-right">
+                                            <span className="ui-tree-count-pill">
+                                              {day.recordCount} {day.recordCount === 1 ? "record" : "records"}
+                                            </span>
+                                            <span className="ui-tree-total-pill">{formatTotalCurrency(day.totalAmount)}</span>
+                                          </div>
+                                        </button>
+                                        {isDayExpanded ? (
+                                          <div className="ui-tree-leaf-table-wrap">{renderNestedRecordsTable(day.items)}</div>
+                                        ) : null}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : node.items ? (
+                      <div className="ui-tree-leaf-table-wrap">{renderNestedRecordsTable(node.items)}</div>
+                    ) : null
+                  ) : null}
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <div className="ui-folder-view" id="expense-folder-view">
+          {list.length === 0 ? (
+            renderEmptyStateCard()
+          ) : groupedHierarchy.length === 0 ? (
+            <div className="ui-tree-empty-card">
+              <div style={{ fontSize: "15px", fontWeight: 600, color: "var(--color-text-primary)", marginBottom: "6px" }}>
+                No records in this amount range
+              </div>
+              <div style={{ fontSize: "13px", color: "var(--color-text-muted)", marginBottom: "14px" }}>
+                Adjust or clear the Min/Max amount range to view folders
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setAmountRange({ min: "", max: "" })}
+              >
+                Clear Amount Range
+              </button>
+            </div>
+          ) : (
+            (() => {
+              const selectedL1 = folderPath[0] ? groupedHierarchy.find((g) => g.key === folderPath[0]) : undefined;
+              const selectedL2 =
+                selectedL1 && selectedL1.subGroups && folderPath[1]
+                  ? selectedL1.subGroups.find((m) => m.key === folderPath[1])
+                  : undefined;
+              const selectedL3 =
+                selectedL2 && folderPath[2] ? selectedL2.subDays.find((d) => d.key === folderPath[2]) : undefined;
+
+              let breadcrumbNodes: Array<{ label: string; targetPath: string[] }> = [{ label: activeGroupByLabel, targetPath: [] }];
+              let currentFolders: Array<{ key: string; label: string; tag: string; subtitle: string; totalAmount: number }> | null = null;
+              let leafItems: ExpenseRecord[] | null = null;
+              let summaryText = "";
+
+              if (!selectedL1) {
+                currentFolders = groupedHierarchy.map((g) => ({
+                  key: g.key,
+                  label: g.label,
+                  tag: groupBy === "date" ? "Year" : activeGroupByLabel,
+                  subtitle: g.subGroups
+                    ? `${g.subGroups.length} ${g.subGroups.length === 1 ? "month" : "months"} · ${g.recordCount} ${g.recordCount === 1 ? "record" : "records"}`
+                    : `${g.recordCount} ${g.recordCount === 1 ? "record" : "records"}`,
+                  totalAmount: g.totalAmount,
+                }));
+                summaryText = `${groupedHierarchy.length} ${groupedHierarchy.length === 1 ? "folder" : "folders"} · ${groupedHierarchy.reduce((a, b) => a + b.recordCount, 0)} records`;
+              } else if (selectedL1.subGroups && !selectedL2) {
+                breadcrumbNodes = [
+                  { label: activeGroupByLabel, targetPath: [] },
+                  { label: selectedL1.label, targetPath: [selectedL1.key] },
+                ];
+                currentFolders = selectedL1.subGroups.map((m) => ({
+                  key: m.key,
+                  label: m.label,
+                  tag: "Month",
+                  subtitle: `${m.subDays.length} ${m.subDays.length === 1 ? "date" : "dates"} · ${m.recordCount} ${m.recordCount === 1 ? "record" : "records"}`,
+                  totalAmount: m.totalAmount,
+                }));
+                summaryText = `${selectedL1.subGroups.length} ${selectedL1.subGroups.length === 1 ? "month" : "months"} · ${formatTotalCurrency(selectedL1.totalAmount)}`;
+              } else if (selectedL2 && !selectedL3) {
+                breadcrumbNodes = [
+                  { label: activeGroupByLabel, targetPath: [] },
+                  { label: selectedL1.label, targetPath: [selectedL1.key] },
+                  { label: selectedL2.label, targetPath: [selectedL1.key, selectedL2.key] },
+                ];
+                currentFolders = selectedL2.subDays.map((d) => ({
+                  key: d.key,
+                  label: d.label,
+                  tag: "Date",
+                  subtitle: `${d.recordCount} ${d.recordCount === 1 ? "record" : "records"}`,
+                  totalAmount: d.totalAmount,
+                }));
+                summaryText = `${selectedL2.subDays.length} ${selectedL2.subDays.length === 1 ? "date" : "dates"} · ${formatTotalCurrency(selectedL2.totalAmount)}`;
+              } else if (selectedL3 && selectedL2) {
+                breadcrumbNodes = [
+                  { label: activeGroupByLabel, targetPath: [] },
+                  { label: selectedL1.label, targetPath: [selectedL1.key] },
+                  { label: selectedL2.label, targetPath: [selectedL1.key, selectedL2.key] },
+                  { label: selectedL3.label, targetPath: [selectedL1.key, selectedL2.key, selectedL3.key] },
+                ];
+                leafItems = selectedL3.items;
+                summaryText = `${leafItems.length} ${leafItems.length === 1 ? "record" : "records"} · ${formatTotalCurrency(selectedL3.totalAmount)}`;
+              } else {
+                breadcrumbNodes = [
+                  { label: activeGroupByLabel, targetPath: [] },
+                  { label: selectedL1.label, targetPath: [selectedL1.key] },
+                ];
+                leafItems = selectedL1.items || [];
+                summaryText = `${leafItems.length} ${leafItems.length === 1 ? "record" : "records"} · ${formatTotalCurrency(selectedL1.totalAmount)}`;
+              }
+
+              return (
+                <>
+                  <div className="ui-folder-breadcrumb-bar">
+                    <div className="ui-folder-breadcrumbs">
+                      {breadcrumbNodes.length > 1 ? (
+                        <button
+                          type="button"
+                          className="ui-folder-back-btn"
+                          id="btn-folder-back"
+                          onClick={() => setFolderPath(breadcrumbNodes[breadcrumbNodes.length - 2].targetPath)}
+                        >
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="15 18 9 12 15 6" />
+                          </svg>
+                          <span>Back</span>
+                        </button>
+                      ) : null}
+                      {breadcrumbNodes.map((crumb, idx) => {
+                        const isLast = idx === breadcrumbNodes.length - 1;
+                        return (
+                          <React.Fragment key={crumb.label + idx}>
+                            {idx > 0 ? <span className="ui-crumb-sep">/</span> : null}
+                            {isLast ? (
+                              <span className="ui-crumb-current">{crumb.label}</span>
                             ) : (
                               <button
                                 type="button"
-                                className="btn-action-pill archive-btn"
-                                data-action="archive"
-                                title="Archive expense record"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleArchiveRecord(item);
-                                }}
+                                className="ui-crumb-btn"
+                                onClick={() => setFolderPath(crumb.targetPath)}
                               >
-                                <QrewIcon name="trash" />
-                                <span>Archive</span>
+                                {crumb.label}
                               </button>
                             )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
+                    <div className="ui-folder-summary-badge">{summaryText}</div>
+                  </div>
+
+                  {currentFolders ? (
+                    <div className="ui-folder-grid">
+                      {currentFolders.map((folder) => (
+                        <button
+                          key={folder.key}
+                          type="button"
+                          className="ui-folder-card"
+                          data-folder-key={folder.key}
+                          onClick={() => setFolderPath((prev) => [...prev.slice(0, breadcrumbNodes.length - 1), folder.key])}
+                        >
+                          <div className="ui-folder-tab" aria-hidden="true" />
+                          <div className="ui-folder-body">
+                            <div className="ui-folder-card-top">
+                              <span className="ui-folder-pocket-tag">{folder.tag}</span>
+                              <svg className="ui-folder-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="9 18 15 12 9 6" />
+                              </svg>
+                            </div>
+                            <div className="ui-folder-card-title">{folder.label}</div>
+                            <div className="ui-folder-card-meta">
+                              <span>{folder.subtitle}</span>
+                              <span className="ui-folder-card-total">{formatTotalCurrency(folder.totalAmount)}</span>
+                            </div>
                           </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : leafItems ? (
+                    <div className="ui-data-table-wrapper">{renderNestedRecordsTable(leafItems)}</div>
+                  ) : null}
+                </>
+              );
+            })()
+          )}
+        </div>
+      )}
 
       {/* Column Search Item Menu Portal (Spent By, Category, File / Project) */}
       {typeof document !== "undefined" && colFilterMenuState.open && colFilterMenuState.col

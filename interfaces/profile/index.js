@@ -421,7 +421,7 @@
       backHref = '#office-config';
       workspaceTitle = 'Office Config';
     } else if (ws === 'ui-components') {
-      backHref = '#ui-components/table';
+      backHref = '#ui-components/overview';
       workspaceTitle = 'UI Components';
     } else if (ws === 'department') {
       const did = Qrew.state.currentDeptId || 'dept_customs';

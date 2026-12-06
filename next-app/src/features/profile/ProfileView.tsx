@@ -83,7 +83,7 @@ export function ProfileView() {
     backHref = `/office-config/invoice-templates?tenantId=${ctx.tenantId || "ten_sst"}&officeId=${ctx.officeId || "off_ctg_port"}`;
     workspaceTitle = "Office Config";
   } else if (ws === "ui-components") {
-    backHref = "/ui-components/table";
+    backHref = "/ui-components/overview";
     workspaceTitle = "UI Components";
   } else if (ws === "department") {
     backHref = `/department/overview?deptId=${ctx.deptId || "dept_ctg_ops"}`;

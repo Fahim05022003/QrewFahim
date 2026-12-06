@@ -59,7 +59,7 @@ export function PlatformLandingView() {
               <span className="ws-tab-indicator config" />
               <span className="ws-tab-text">Office Config</span>
             </Link>
-            <Link href="/ui-components/table" className="workspace-tab" role="tab" title="UI Component">
+            <Link href="/ui-components/overview" className="workspace-tab" role="tab" title="UI Component">
               <span className="ws-tab-indicator ui-components" />
               <span className="ws-tab-text">UI Component</span>
             </Link>
