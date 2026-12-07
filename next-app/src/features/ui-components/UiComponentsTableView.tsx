@@ -11,6 +11,19 @@ type ColKey = "recordId" | "spentBy" | "category" | "amount" | "date" | "file";
 type AllColKey = ColKey | "actions";
 type ViewMode = "list" | "tree" | "folder";
 type GroupByKey = "date" | "spentBy" | "category" | "file" | "amount";
+type DateDepth = "year" | "month" | "date";
+
+const DATE_DEPTH_OPTIONS: Array<{
+  id: DateDepth;
+  levelNum: number;
+  label: string;
+  desc: string;
+  pathText: string;
+}> = [
+  { id: "year", levelNum: 1, label: "Year", desc: "Open Year to view all records directly", pathText: "Year → Records" },
+  { id: "month", levelNum: 2, label: "Month", desc: "Year → Month, open Month records directly", pathText: "Year → Month → Records" },
+  { id: "date", levelNum: 3, label: "Date", desc: "Year → Month → Date → Date records", pathText: "Year → Month → Date → Records" },
+];
 
 const DEFAULT_SORT_CONFIG = {
   id: "recordId-asc",
@@ -64,7 +77,8 @@ interface MonthGroupNode {
   monthIndex: number;
   recordCount: number;
   totalAmount: number;
-  subDays: DayGroupNode[];
+  subDays?: DayGroupNode[];
+  items?: ExpenseRecord[];
 }
 
 interface HierarchyGroupNode {
@@ -318,16 +332,23 @@ function buildGroupedHierarchy(
   rows: ExpenseRecord[],
   groupBy: GroupByKey,
   sortConfig: { col: ColKey; dir: "asc" | "desc" } | null,
-  amountSplitPoints: number[]
+  amountSplitPoints: number[],
+  dateMaxDepth: DateDepth
 ): HierarchyGroupNode[] {
   if (groupBy === "date") {
     const dateDir: "asc" | "desc" = sortConfig?.col === "date" ? sortConfig.dir : "asc";
+    const sortByDateTime = (arr: Array<{ item: ExpenseRecord; timestamp: number }>) =>
+      [...arr]
+        .sort((a, b) => (dateDir === "desc" ? b.timestamp - a.timestamp : a.timestamp - b.timestamp))
+        .map((entry) => entry.item);
+
     const yearMap = new Map<
       string,
       {
         yearLabel: string;
         totalAmount: number;
         recordCount: number;
+        rawItems: Array<{ item: ExpenseRecord; timestamp: number }>;
         months: Map<
           string,
           {
@@ -336,6 +357,7 @@ function buildGroupedHierarchy(
             monthIndex: number;
             recordCount: number;
             totalAmount: number;
+            rawItems: Array<{ item: ExpenseRecord; timestamp: number }>;
             days: Map<string, DayGroupNode>;
           }
         >;
@@ -348,11 +370,12 @@ function buildGroupedHierarchy(
 
       let yearEntry = yearMap.get(year);
       if (!yearEntry) {
-        yearEntry = { yearLabel: year, totalAmount: 0, recordCount: 0, months: new Map() };
+        yearEntry = { yearLabel: year, totalAmount: 0, recordCount: 0, rawItems: [], months: new Map() };
         yearMap.set(year, yearEntry);
       }
       yearEntry.totalAmount += amt;
       yearEntry.recordCount += 1;
+      yearEntry.rawItems.push({ item, timestamp });
 
       const monthKey = monthIndex >= 0 ? `${year}::${String(monthIndex).padStart(2, "0")}` : `${year}::undated`;
       let monthEntry = yearEntry.months.get(monthKey);
@@ -363,12 +386,14 @@ function buildGroupedHierarchy(
           monthIndex,
           recordCount: 0,
           totalAmount: 0,
+          rawItems: [],
           days: new Map(),
         };
         yearEntry.months.set(monthKey, monthEntry);
       }
       monthEntry.recordCount += 1;
       monthEntry.totalAmount += amt;
+      monthEntry.rawItems.push({ item, timestamp });
 
       const dayKey = dayNum >= 0 ? `${monthKey}::${String(dayNum).padStart(2, "0")}` : `${monthKey}::${dateLabel}`;
       let dayEntry = monthEntry.days.get(dayKey);
@@ -397,33 +422,59 @@ function buildGroupedHierarchy(
           ? parseInt(yA, 10) - parseInt(yB, 10)
           : parseInt(yB, 10) - parseInt(yA, 10);
       })
-      .map(([yearKey, entry]) => ({
-        key: `year::${yearKey}`,
-        label: entry.yearLabel,
-        recordCount: entry.recordCount,
-        totalAmount: entry.totalAmount,
-        subGroups: Array.from(entry.months.values())
+      .map(([yearKey, entry]) => {
+        if (dateMaxDepth === "year") {
+          return {
+            key: `year::${yearKey}`,
+            label: entry.yearLabel,
+            recordCount: entry.recordCount,
+            totalAmount: entry.totalAmount,
+            items: sortByDateTime(entry.rawItems),
+          };
+        }
+
+        const subGroups: MonthGroupNode[] = Array.from(entry.months.values())
           .sort((a, b) => {
             if (a.monthIndex < 0) return 1;
             if (b.monthIndex < 0) return -1;
             return dateDir === "desc" ? b.monthIndex - a.monthIndex : a.monthIndex - b.monthIndex;
           })
-          .map((m) => ({
-            key: m.key,
-            label: m.label,
-            monthIndex: m.monthIndex,
-            recordCount: m.recordCount,
-            totalAmount: m.totalAmount,
-            subDays: Array.from(m.days.values()).sort((a, b) => {
-              if (a.dayNum < 0) return 1;
-              if (b.dayNum < 0) return -1;
-              if (dateDir === "desc") {
-                return b.dayNum !== a.dayNum ? b.dayNum - a.dayNum : b.timestamp - a.timestamp;
-              }
-              return a.dayNum !== b.dayNum ? a.dayNum - b.dayNum : a.timestamp - b.timestamp;
-            }),
-          })),
-      }));
+          .map((m) => {
+            if (dateMaxDepth === "month") {
+              return {
+                key: m.key,
+                label: m.label,
+                monthIndex: m.monthIndex,
+                recordCount: m.recordCount,
+                totalAmount: m.totalAmount,
+                items: sortByDateTime(m.rawItems),
+              };
+            }
+            return {
+              key: m.key,
+              label: m.label,
+              monthIndex: m.monthIndex,
+              recordCount: m.recordCount,
+              totalAmount: m.totalAmount,
+              subDays: Array.from(m.days.values()).sort((a, b) => {
+                if (a.dayNum < 0) return 1;
+                if (b.dayNum < 0) return -1;
+                if (dateDir === "desc") {
+                  return b.dayNum !== a.dayNum ? b.dayNum - a.dayNum : b.timestamp - a.timestamp;
+                }
+                return a.dayNum !== b.dayNum ? a.dayNum - b.dayNum : a.timestamp - b.timestamp;
+              }),
+            };
+          });
+
+        return {
+          key: `year::${yearKey}`,
+          label: entry.yearLabel,
+          recordCount: entry.recordCount,
+          totalAmount: entry.totalAmount,
+          subGroups,
+        };
+      });
   }
 
   if (groupBy === "amount") {
@@ -1067,6 +1118,135 @@ function AmountSplitModalContent({
   );
 }
 
+function DateDepthModalContent({
+  rows,
+  initialDepth,
+  onCancel,
+  onApply,
+}: {
+  rows: ExpenseRecord[];
+  initialDepth: DateDepth;
+  onCancel: () => void;
+  onApply: (nextDepth: DateDepth) => void;
+}) {
+  const [draftDepth, setDraftDepth] = useState<DateDepth>(initialDepth);
+  const selectedOpt = DATE_DEPTH_OPTIONS.find((d) => d.id === draftDepth) || DATE_DEPTH_OPTIONS[2];
+  const railWidthPct = draftDepth === "year" ? 0 : draftDepth === "month" ? 50 : 100;
+
+  const stats = useMemo(() => {
+    const years = new Set<string>();
+    const months = new Set<string>();
+    const dates = new Set<string>();
+    rows.forEach((r) => {
+      const p = parseExpenseDateParts(r.date);
+      years.add(p.year);
+      months.add(`${p.year}::${p.monthIndex}`);
+      dates.add(`${p.year}::${p.monthIndex}::${p.dayNum}::${p.dateLabel}`);
+    });
+    return { years: years.size, months: months.size, dates: dates.size };
+  }, [rows]);
+
+  return (
+    <div className="amount-split-modal-body" id="date-depth-modal">
+      <div className="amount-split-scroll">
+        <p className="amount-split-subtitle">
+          Choose the deepest date level for Tree &amp; Folder views. Expanding the selected level opens its records directly.
+        </p>
+
+        <div className="amount-split-summary-grid">
+          <div className="amount-split-stat-card">
+            <span className="amount-split-stat-label">Deepest Level</span>
+            <span className="amount-split-stat-val" id="date-depth-summary-level">
+              {selectedOpt.label}
+            </span>
+          </div>
+          <div className="amount-split-stat-card">
+            <span className="amount-split-stat-label">Tree Levels</span>
+            <span className="amount-split-stat-val" id="date-depth-summary-count">
+              {selectedOpt.levelNum} {selectedOpt.levelNum === 1 ? "Level" : "Levels"}
+            </span>
+          </div>
+          <div className="amount-split-stat-card is-accent">
+            <span className="amount-split-stat-label">Records Open At</span>
+            <span className="amount-split-stat-val">{selectedOpt.label}</span>
+          </div>
+        </div>
+
+        <div className="date-depth-stepper-card">
+          <div className="date-depth-track-wrap">
+            <div className="date-depth-rail" aria-hidden="true">
+              <div className="date-depth-rail-fill" style={{ width: `${railWidthPct}%` }} />
+            </div>
+            {DATE_DEPTH_OPTIONS.map((opt) => {
+              const isSelected = draftDepth === opt.id;
+              const isReached = opt.levelNum <= selectedOpt.levelNum;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  id={`btn-depth-${opt.id}`}
+                  data-depth={opt.id}
+                  className={`date-depth-step-btn${isReached ? " is-reached" : ""}${isSelected ? " is-selected" : ""}`}
+                  onClick={() => setDraftDepth(opt.id)}
+                >
+                  <span className="date-depth-step-level">Level {opt.levelNum}</span>
+                  <span className="date-depth-step-name">{opt.label}</span>
+                  <span className="date-depth-step-desc">{opt.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <div className="amount-split-preview-head">Resulting Structure</div>
+          <div className="amount-split-preview-card" id="date-depth-preview-card">
+            <div className="amount-split-preview-top">
+              <span className="amount-split-preview-swatch" style={{ backgroundColor: "#9E5334" }} />
+              <span>{selectedOpt.pathText}</span>
+            </div>
+            <div className="amount-split-preview-meta">
+              <span>
+                {draftDepth === "year"
+                  ? `${stats.years} ${stats.years === 1 ? "year" : "years"} (records open under each Year)`
+                  : draftDepth === "month"
+                  ? `${stats.years} ${stats.years === 1 ? "year" : "years"} · ${stats.months} ${stats.months === 1 ? "month" : "months"} (records open under each Month)`
+                  : `${stats.years} ${stats.years === 1 ? "year" : "years"} · ${stats.months} ${stats.months === 1 ? "month" : "months"} · ${stats.dates} ${stats.dates === 1 ? "date" : "dates"}`}
+              </span>
+              <strong>{rows.length} records</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="modal-footer" style={{ padding: "14px 20px", flexShrink: 0, justifyContent: "space-between" }}>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          id="btn-reset-date-depth"
+          disabled={draftDepth === "date"}
+          onClick={() => setDraftDepth("date")}
+        >
+          Reset (Date)
+        </button>
+        <div style={{ display: "inline-flex", gap: "8px" }}>
+          <button type="button" className="btn btn-secondary" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            id="btn-apply-date-depth"
+            onClick={() => onApply(draftDepth)}
+          >
+            Apply Depth
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function UiComponentsTableView() {
   const { openModal, closeModal, confirmDialog, showToast } = useUiFeedback();
 
@@ -1140,13 +1320,10 @@ export function UiComponentsTableView() {
   }>({ open: false, focusCol: null, anchorKey: null, style: {} });
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [groupBy, setGroupBy] = useState<GroupByKey>("date");
+  const [dateMaxDepth, setDateMaxDepth] = useState<DateDepth>("date");
   const [amountSplitPoints, setAmountSplitPoints] = useState<number[]>([]);
   const [groupByMenuOpen, setGroupByMenuOpen] = useState(false);
-  const [expandedTree, setExpandedTree] = useState<{ l1: string | null; l2: string | null; l3: string | null }>({
-    l1: null,
-    l2: null,
-    l3: null,
-  });
+  const [expandedTreeKeys, setExpandedTreeKeys] = useState<Record<string, boolean>>({});
   const [folderPath, setFolderPath] = useState<string[]>([]);
   const [colFilterMenuState, setColFilterMenuState] = useState<{
     open: boolean;
@@ -1678,8 +1855,8 @@ export function UiComponentsTableView() {
   const totalCount = currentTab === "active" ? activeCount : archivedCount;
   const tabName = currentTab === "active" ? "active" : "archived";
   const groupedHierarchy = useMemo(
-    () => buildGroupedHierarchy(list, groupBy, sortConfig, amountSplitPoints),
-    [list, groupBy, sortConfig, amountSplitPoints]
+    () => buildGroupedHierarchy(list, groupBy, sortConfig, amountSplitPoints, dateMaxDepth),
+    [list, groupBy, sortConfig, amountSplitPoints, dateMaxDepth]
   );
   const activeGroupByLabel = GROUP_BY_OPTIONS.find((g) => g.id === groupBy)?.label || "Date";
 
@@ -1695,7 +1872,7 @@ export function UiComponentsTableView() {
           onApply={(nextPoints) => {
             setAmountSplitPoints(nextPoints);
             setGroupBy("amount");
-            setExpandedTree({ l1: null, l2: null, l3: null });
+            setExpandedTreeKeys({});
             setFolderPath([]);
             closeModal();
             showToast(
@@ -1710,13 +1887,37 @@ export function UiComponentsTableView() {
     });
   };
 
+  const openDateDepthModal = () => {
+    setGroupByMenuOpen(false);
+    openModal({
+      title: "Date Grouping Depth",
+      body: (
+        <DateDepthModalContent
+          rows={list}
+          initialDepth={dateMaxDepth}
+          onCancel={closeModal}
+          onApply={(nextDepth) => {
+            setDateMaxDepth(nextDepth);
+            setGroupBy("date");
+            setExpandedTreeKeys({});
+            setFolderPath([]);
+            closeModal();
+            const label = DATE_DEPTH_OPTIONS.find((d) => d.id === nextDepth)?.label || "Date";
+            showToast(`Date depth set to ${label}`, "success");
+          }}
+        />
+      ),
+    });
+  };
+
   const switchViewMode = (nextMode: ViewMode) => {
     if (nextMode === viewMode) return;
     setViewMode(nextMode);
     setSortConfig({ ...DEFAULT_SORT_CONFIG });
     setGroupBy("date");
+    setDateMaxDepth("date");
     setAmountSplitPoints([]);
-    setExpandedTree({ l1: null, l2: null, l3: null });
+    setExpandedTreeKeys({});
     setFolderPath([]);
     setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
     setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
@@ -1724,16 +1925,11 @@ export function UiComponentsTableView() {
     setGroupByMenuOpen(false);
   };
 
-  const toggleTreeLevel = (level: 1 | 2 | 3, key: string) => {
-    setExpandedTree((prev) => {
-      if (level === 1) {
-        return prev.l1 === key ? { l1: null, l2: null, l3: null } : { l1: key, l2: null, l3: null };
-      }
-      if (level === 2) {
-        return prev.l2 === key ? { ...prev, l2: null, l3: null } : { ...prev, l2: key, l3: null };
-      }
-      return prev.l3 === key ? { ...prev, l3: null } : { ...prev, l3: key };
-    });
+  const toggleTreeNodeKey = (key: string) => {
+    setExpandedTreeKeys((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
   };
 
   const renderRecordRow = (item: ExpenseRecord) => (
@@ -2161,26 +2357,19 @@ export function UiComponentsTableView() {
 
   return (
     <div className="ui-table-container">
-      {/* Top Action Bar Above View */}
+      {/* Top Row (Right): Active Clients | Archived then Add Record, flush near top */}
       <div className="ui-table-top-actions">
         <button
           type="button"
-          className="btn-add-record"
-          id="btn-add-record"
-          title="Add a new expense record"
-          onClick={openAddRecordModal}
+          className="btn btn-secondary btn-sm"
+          id="btn-reset-filters"
+          style={{ display: hasAnyFilter ? "inline-flex" : "none", padding: "4px 10px", fontSize: "12px" }}
+          onClick={resetAllFilters}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          <span>Add Record</span>
+          Reset Filters ✕
         </button>
-      </div>
 
-      {/* Toolbar */}
-      <div className="ui-table-toolbar">
-        <div className="ui-toolbar-left">
+        <div className="ui-table-top-right">
           <div className="ui-segmented-control" role="tablist">
             <button
               type="button"
@@ -2210,6 +2399,62 @@ export function UiComponentsTableView() {
             </button>
           </div>
 
+          <button
+            type="button"
+            className="btn-add-record"
+            id="btn-add-record"
+            title="Add a new expense record"
+            onClick={openAddRecordModal}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            <span>Add Record</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Unified Single-Line Toolbar: Modes | Search | Count | Group By | Sort By | View */}
+      <div className="ui-table-toolbar">
+        <div className="ui-toolbar-left">
+          <div className="ui-segmented-control ui-viewmode-control" role="tablist" aria-label="View Mode">
+            {VIEW_MODE_OPTIONS.map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                id={`mode-btn-${mode.id}`}
+                data-mode={mode.id}
+                className={`segmented-control-btn${viewMode === mode.id ? " active" : ""}`}
+                title={`${mode.label} view`}
+                onClick={() => switchViewMode(mode.id)}
+              >
+                {mode.id === "list" ? (
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="8" y1="6" x2="21" y2="6" />
+                    <line x1="8" y1="12" x2="21" y2="12" />
+                    <line x1="8" y1="18" x2="21" y2="18" />
+                    <line x1="3" y1="6" x2="3.01" y2="6" />
+                    <line x1="3" y1="12" x2="3.01" y2="12" />
+                    <line x1="3" y1="18" x2="3.01" y2="18" />
+                  </svg>
+                ) : mode.id === "tree" ? (
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M6 3v12" />
+                    <circle cx="18" cy="6" r="3" />
+                    <circle cx="6" cy="18" r="3" />
+                    <path d="M18 9a9 9 0 0 1-9 9" />
+                  </svg>
+                ) : (
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                  </svg>
+                )}
+                <span>{mode.label}</span>
+              </button>
+            ))}
+          </div>
+
           <div className="ui-search-wrap">
             <span className="ui-search-icon">
               <QrewIcon name="search" />
@@ -2218,29 +2463,127 @@ export function UiComponentsTableView() {
               type="text"
               id="expense-table-search"
               className="ui-search-input"
-              placeholder="Search records across all fields..."
+              placeholder="Search..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               autoComplete="off"
             />
           </div>
 
-          <div className="ui-table-meta-badge" id="ui-table-badge">
-            Showing {list.length} of {totalCount} {tabName} records
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            id="btn-reset-filters"
-            style={{ display: hasAnyFilter ? "inline-flex" : "none", padding: "3px 10px", fontSize: "12px" }}
-            onClick={resetAllFilters}
+          <div
+            className="ui-table-meta-badge"
+            id="ui-table-badge"
+            title={`Showing ${list.length} of ${totalCount} ${tabName} records`}
           >
-            Reset Filters ✕
-          </button>
+            {list.length === totalCount
+              ? `${totalCount} ${currentTab === "active" ? "Active" : "Archived"}`
+              : `${list.length}/${totalCount} ${currentTab === "active" ? "Active" : "Archived"}`}
+          </div>
         </div>
 
         <div className="ui-toolbar-right">
+          {viewMode === "tree" || viewMode === "folder" ? (
+            <div className="ui-groupby-controls">
+              <div className="ui-groupby-dropdown-wrap" ref={groupByWrapRef}>
+                <span className="sort-by-label">Group by:</span>
+                <button
+                  type="button"
+                  className={`btn-sort-toggle${groupByMenuOpen ? " is-active" : ""}`}
+                  id="btn-groupby-toggle"
+                  aria-expanded={groupByMenuOpen}
+                  title="Group records"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
+                    setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
+                    setViewMenuOpen(false);
+                    setGroupByMenuOpen((prev) => !prev);
+                  }}
+                >
+                  <span id="current-groupby-label">{activeGroupByLabel}</span>
+                  <svg className="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+
+                <div className={`ui-groupby-menu${groupByMenuOpen ? " is-open" : ""}`} id="ui-groupby-menu">
+                  {GROUP_BY_OPTIONS.map((opt) => {
+                    const isSelected = groupBy === opt.id;
+                    const isAmountOpt = opt.id === "amount";
+                    const isDateOpt = opt.id === "date";
+                    return (
+                      <div
+                        key={opt.id}
+                        className={`sort-menu-item${isSelected ? " is-active" : ""}`}
+                        data-groupby={opt.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setGroupBy(opt.id);
+                          setGroupByMenuOpen(false);
+                          setExpandedTreeKeys({});
+                          setFolderPath([]);
+                        }}
+                      >
+                        <span className="sort-item-label">
+                          <span>{opt.label}</span>
+                          {isAmountOpt && amountSplitPoints.length > 0 ? (
+                            <span className="groupby-split-badge">{amountSplitPoints.length + 1}</span>
+                          ) : null}
+                          {isDateOpt && dateMaxDepth !== "date" ? (
+                            <span className="groupby-split-badge">{dateMaxDepth === "year" ? "Year" : "Month"}</span>
+                          ) : null}
+                        </span>
+                        <span className="groupby-row-right">
+                          {isDateOpt ? (
+                            <button
+                              type="button"
+                              className="groupby-edit-btn"
+                              id="btn-edit-date-depth"
+                              title="Edit date grouping depth"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openDateDepthModal();
+                              }}
+                            >
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                                <path d="m15 5 4 4" />
+                              </svg>
+                              <span>Edit</span>
+                            </button>
+                          ) : null}
+                          {isAmountOpt ? (
+                            <button
+                              type="button"
+                              className="groupby-edit-btn"
+                              id="btn-edit-amount-splits"
+                              title="Edit amount split points"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openAmountSplitModal();
+                              }}
+                            >
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                                <path d="m15 5 4 4" />
+                              </svg>
+                              <span>Edit</span>
+                            </button>
+                          ) : null}
+                          <span className="sort-item-check">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           <div className="ui-sort-dropdown-wrap">
             <span className="sort-by-label">Sort by:</span>
             <button
@@ -2359,126 +2702,6 @@ export function UiComponentsTableView() {
         </div>
       </div>
 
-      {/* View Mode Bar (List / Tree / Folder) + Group By */}
-      <div className="ui-viewmode-toolbar">
-        <div className="ui-segmented-control ui-viewmode-control" role="tablist" aria-label="View Mode">
-          {VIEW_MODE_OPTIONS.map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              id={`mode-btn-${mode.id}`}
-              data-mode={mode.id}
-              className={`segmented-control-btn${viewMode === mode.id ? " active" : ""}`}
-              title={`${mode.label} view`}
-              onClick={() => switchViewMode(mode.id)}
-            >
-              {mode.id === "list" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="8" y1="6" x2="21" y2="6" />
-                  <line x1="8" y1="12" x2="21" y2="12" />
-                  <line x1="8" y1="18" x2="21" y2="18" />
-                  <line x1="3" y1="6" x2="3.01" y2="6" />
-                  <line x1="3" y1="12" x2="3.01" y2="12" />
-                  <line x1="3" y1="18" x2="3.01" y2="18" />
-                </svg>
-              ) : mode.id === "tree" ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M6 3v12" />
-                  <circle cx="18" cy="6" r="3" />
-                  <circle cx="6" cy="18" r="3" />
-                  <path d="M18 9a9 9 0 0 1-9 9" />
-                </svg>
-              ) : (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                </svg>
-              )}
-              <span>{mode.label}</span>
-            </button>
-          ))}
-        </div>
-
-        {viewMode === "tree" || viewMode === "folder" ? (
-          <div className="ui-groupby-controls">
-            <div className="ui-groupby-dropdown-wrap" ref={groupByWrapRef}>
-              <span className="sort-by-label">Group by:</span>
-              <button
-                type="button"
-                className={`btn-sort-toggle${groupByMenuOpen ? " is-active" : ""}`}
-                id="btn-groupby-toggle"
-                aria-expanded={groupByMenuOpen}
-                title="Group records"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSortMenuState((prev) => (prev.open ? { ...prev, open: false, anchorKey: null } : prev));
-                  setColFilterMenuState((prev) => (prev.open ? { ...prev, open: false, col: null } : prev));
-                  setViewMenuOpen(false);
-                  setGroupByMenuOpen((prev) => !prev);
-                }}
-              >
-                <span id="current-groupby-label">{activeGroupByLabel}</span>
-                <svg className="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
-              </button>
-
-              <div className={`ui-groupby-menu${groupByMenuOpen ? " is-open" : ""}`} id="ui-groupby-menu">
-                {GROUP_BY_OPTIONS.map((opt) => {
-                  const isSelected = groupBy === opt.id;
-                  const isAmountOpt = opt.id === "amount";
-                  return (
-                    <div
-                      key={opt.id}
-                      className={`sort-menu-item${isSelected ? " is-active" : ""}`}
-                      data-groupby={opt.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setGroupBy(opt.id);
-                        setGroupByMenuOpen(false);
-                        setExpandedTree({ l1: null, l2: null, l3: null });
-                        setFolderPath([]);
-                      }}
-                    >
-                      <span className="sort-item-label">
-                        <span>{opt.label}</span>
-                        {isAmountOpt && amountSplitPoints.length > 0 ? (
-                          <span className="groupby-split-badge">{amountSplitPoints.length + 1}</span>
-                        ) : null}
-                      </span>
-                      <span className="groupby-row-right">
-                        {isAmountOpt ? (
-                          <button
-                            type="button"
-                            className="groupby-edit-btn"
-                            id="btn-edit-amount-splits"
-                            title="Edit amount split points"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openAmountSplitModal();
-                            }}
-                          >
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-                              <path d="m15 5 4 4" />
-                            </svg>
-                            <span>Edit</span>
-                          </button>
-                        ) : null}
-                        <span className="sort-item-check">
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        </span>
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        ) : null}
-      </div>
-
       {/* Main Content Area: List Table | Tree View | Folder View */}
       {viewMode === "list" ? (
         <div className="ui-data-table-wrapper" ref={wrapperRef}>
@@ -2565,7 +2788,7 @@ export function UiComponentsTableView() {
             renderEmptyStateCard()
           ) : (
             groupedHierarchy.map((node) => {
-              const isExpanded = expandedTree.l1 === node.key;
+              const isExpanded = Boolean(expandedTreeKeys[node.key]);
               const subCountLabel = node.subGroups
                 ? `${node.subGroups.length} ${node.subGroups.length === 1 ? "month" : "months"} · ${node.recordCount} ${node.recordCount === 1 ? "record" : "records"}`
                 : `${node.recordCount} ${node.recordCount === 1 ? "record" : "records"}`;
@@ -2575,7 +2798,7 @@ export function UiComponentsTableView() {
                   <button
                     type="button"
                     className={`ui-tree-row-btn${isExpanded ? " is-expanded" : ""}`}
-                    onClick={() => toggleTreeLevel(1, node.key)}
+                    onClick={() => toggleTreeNodeKey(node.key)}
                   >
                     <div className="ui-tree-row-left">
                       <span className="ui-tree-chevron">
@@ -2603,13 +2826,16 @@ export function UiComponentsTableView() {
                     node.subGroups ? (
                       <div className="ui-tree-children">
                         {node.subGroups.map((sub) => {
-                          const isSubExpanded = expandedTree.l2 === sub.key;
+                          const isSubExpanded = Boolean(expandedTreeKeys[sub.key]);
+                          const monthCountLabel = sub.subDays
+                            ? `${sub.subDays.length} ${sub.subDays.length === 1 ? "date" : "dates"} · ${sub.recordCount} ${sub.recordCount === 1 ? "record" : "records"}`
+                            : `${sub.recordCount} ${sub.recordCount === 1 ? "record" : "records"}`;
                           return (
                             <div key={sub.key} className="ui-tree-subnode-card" data-tree-key={sub.key}>
                               <button
                                 type="button"
                                 className={`ui-tree-row-btn ui-tree-subrow-btn${isSubExpanded ? " is-expanded" : ""}`}
-                                onClick={() => toggleTreeLevel(2, sub.key)}
+                                onClick={() => toggleTreeNodeKey(sub.key)}
                               >
                                 <div className="ui-tree-row-left">
                                   <span className="ui-tree-chevron">
@@ -2628,47 +2854,49 @@ export function UiComponentsTableView() {
                                   <span className="ui-tree-node-title">{sub.label}</span>
                                 </div>
                                 <div className="ui-tree-row-right">
-                                  <span className="ui-tree-count-pill">
-                                    {sub.subDays.length} {sub.subDays.length === 1 ? "date" : "dates"} · {sub.recordCount} {sub.recordCount === 1 ? "record" : "records"}
-                                  </span>
+                                  <span className="ui-tree-count-pill">{monthCountLabel}</span>
                                   <span className="ui-tree-total-pill">{formatTotalCurrency(sub.totalAmount)}</span>
                                 </div>
                               </button>
                               {isSubExpanded ? (
-                                <div className="ui-tree-l3-children">
-                                  {sub.subDays.map((day) => {
-                                    const isDayExpanded = expandedTree.l3 === day.key;
-                                    return (
-                                      <div key={day.key} className="ui-tree-leaf-node-card" data-tree-key={day.key}>
-                                        <button
-                                          type="button"
-                                          className={`ui-tree-row-btn ui-tree-leaf-row-btn${isDayExpanded ? " is-expanded" : ""}`}
-                                          onClick={() => toggleTreeLevel(3, day.key)}
-                                        >
-                                          <div className="ui-tree-row-left">
-                                            <span className="ui-tree-chevron">
-                                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                                                <polyline points="9 18 15 12 9 6" />
-                                              </svg>
-                                            </span>
-                                            <span className="ui-tree-node-title" style={{ fontSize: "13px" }}>
-                                              {day.label}
-                                            </span>
-                                          </div>
-                                          <div className="ui-tree-row-right">
-                                            <span className="ui-tree-count-pill">
-                                              {day.recordCount} {day.recordCount === 1 ? "record" : "records"}
-                                            </span>
-                                            <span className="ui-tree-total-pill">{formatTotalCurrency(day.totalAmount)}</span>
-                                          </div>
-                                        </button>
-                                        {isDayExpanded ? (
-                                          <div className="ui-tree-leaf-table-wrap">{renderNestedRecordsTable(day.items)}</div>
-                                        ) : null}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
+                                sub.subDays ? (
+                                  <div className="ui-tree-l3-children">
+                                    {sub.subDays.map((day) => {
+                                      const isDayExpanded = Boolean(expandedTreeKeys[day.key]);
+                                      return (
+                                        <div key={day.key} className="ui-tree-leaf-node-card" data-tree-key={day.key}>
+                                          <button
+                                            type="button"
+                                            className={`ui-tree-row-btn ui-tree-leaf-row-btn${isDayExpanded ? " is-expanded" : ""}`}
+                                            onClick={() => toggleTreeNodeKey(day.key)}
+                                          >
+                                            <div className="ui-tree-row-left">
+                                              <span className="ui-tree-chevron">
+                                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                  <polyline points="9 18 15 12 9 6" />
+                                                </svg>
+                                              </span>
+                                              <span className="ui-tree-node-title" style={{ fontSize: "13px" }}>
+                                                {day.label}
+                                              </span>
+                                            </div>
+                                            <div className="ui-tree-row-right">
+                                              <span className="ui-tree-count-pill">
+                                                {day.recordCount} {day.recordCount === 1 ? "record" : "records"}
+                                              </span>
+                                              <span className="ui-tree-total-pill">{formatTotalCurrency(day.totalAmount)}</span>
+                                            </div>
+                                          </button>
+                                          {isDayExpanded ? (
+                                            <div className="ui-tree-leaf-table-wrap">{renderNestedRecordsTable(day.items)}</div>
+                                          ) : null}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                ) : sub.items ? (
+                                  <div className="ui-tree-leaf-table-wrap">{renderNestedRecordsTable(sub.items)}</div>
+                                ) : null
                               ) : null}
                             </div>
                           );
@@ -2695,7 +2923,9 @@ export function UiComponentsTableView() {
                   ? selectedL1.subGroups.find((m) => m.key === folderPath[1])
                   : undefined;
               const selectedL3 =
-                selectedL2 && folderPath[2] ? selectedL2.subDays.find((d) => d.key === folderPath[2]) : undefined;
+                selectedL2 && selectedL2.subDays && folderPath[2]
+                  ? selectedL2.subDays.find((d) => d.key === folderPath[2])
+                  : undefined;
 
               let breadcrumbNodes: Array<{ label: string; targetPath: string[] }> = [{ label: activeGroupByLabel, targetPath: [] }];
               let currentFolders: Array<{ key: string; label: string; tag: string; subtitle: string; totalAmount: number }> | null = null;
@@ -2722,11 +2952,13 @@ export function UiComponentsTableView() {
                   key: m.key,
                   label: m.label,
                   tag: "Month",
-                  subtitle: `${m.subDays.length} ${m.subDays.length === 1 ? "date" : "dates"} · ${m.recordCount} ${m.recordCount === 1 ? "record" : "records"}`,
+                  subtitle: m.subDays
+                    ? `${m.subDays.length} ${m.subDays.length === 1 ? "date" : "dates"} · ${m.recordCount} ${m.recordCount === 1 ? "record" : "records"}`
+                    : `${m.recordCount} ${m.recordCount === 1 ? "record" : "records"}`,
                   totalAmount: m.totalAmount,
                 }));
                 summaryText = `${selectedL1.subGroups.length} ${selectedL1.subGroups.length === 1 ? "month" : "months"} · ${formatTotalCurrency(selectedL1.totalAmount)}`;
-              } else if (selectedL2 && !selectedL3) {
+              } else if (selectedL2 && selectedL2.subDays && !selectedL3) {
                 breadcrumbNodes = [
                   { label: activeGroupByLabel, targetPath: [] },
                   { label: selectedL1.label, targetPath: [selectedL1.key] },
@@ -2749,6 +2981,14 @@ export function UiComponentsTableView() {
                 ];
                 leafItems = selectedL3.items;
                 summaryText = `${leafItems.length} ${leafItems.length === 1 ? "record" : "records"} · ${formatTotalCurrency(selectedL3.totalAmount)}`;
+              } else if (selectedL2) {
+                breadcrumbNodes = [
+                  { label: activeGroupByLabel, targetPath: [] },
+                  { label: selectedL1.label, targetPath: [selectedL1.key] },
+                  { label: selectedL2.label, targetPath: [selectedL1.key, selectedL2.key] },
+                ];
+                leafItems = selectedL2.items || [];
+                summaryText = `${leafItems.length} ${leafItems.length === 1 ? "record" : "records"} · ${formatTotalCurrency(selectedL2.totalAmount)}`;
               } else {
                 breadcrumbNodes = [
                   { label: activeGroupByLabel, targetPath: [] },

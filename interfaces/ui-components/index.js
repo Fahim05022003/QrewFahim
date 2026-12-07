@@ -242,9 +242,16 @@
   let currentTab = 'active'; // 'active' | 'archived'
   let viewMode = 'list'; // 'list' | 'tree' | 'folder'
   let groupBy = 'date'; // 'date' | 'spentBy' | 'category' | 'file' | 'amount'
+  let dateMaxDepth = 'date'; // 'year' | 'month' | 'date'
   let amountSplitPoints = [];
-  let expandedTree = { l1: null, l2: null, l3: null };
+  let expandedTreeKeys = new Set();
   let folderPath = [];
+
+  const DATE_DEPTH_OPTIONS = [
+    { id: 'year', levelNum: 1, label: 'Year', desc: 'Open Year to view all records directly', pathText: 'Year → Records' },
+    { id: 'month', levelNum: 2, label: 'Month', desc: 'Year → Month, open Month records directly', pathText: 'Year → Month → Records' },
+    { id: 'date', levelNum: 3, label: 'Date', desc: 'Year → Month → Date → Date records', pathText: 'Year → Month → Date → Records' }
+  ];
 
   const GROUP_BY_OPTIONS = [
     { id: 'date', label: 'Date' },
@@ -379,6 +386,10 @@
   const buildGroupedHierarchy = (rows, groupKey) => {
     if (groupKey === 'date') {
       const dateDir = (sortConfig && sortConfig.col === 'date') ? sortConfig.dir : 'asc';
+      const sortByDateTime = (arr) => [...arr]
+        .sort((a, b) => (dateDir === 'desc' ? b.timestamp - a.timestamp : a.timestamp - b.timestamp))
+        .map(entry => entry.item);
+
       const yearMap = new Map();
       rows.forEach(item => {
         const { year, monthIndex, monthName, dayNum, dateLabel, timestamp } = parseExpenseDateParts(item.date);
@@ -386,11 +397,12 @@
 
         let yearEntry = yearMap.get(year);
         if (!yearEntry) {
-          yearEntry = { yearLabel: year, totalAmount: 0, recordCount: 0, months: new Map() };
+          yearEntry = { yearLabel: year, totalAmount: 0, recordCount: 0, rawItems: [], months: new Map() };
           yearMap.set(year, yearEntry);
         }
         yearEntry.totalAmount += amt;
         yearEntry.recordCount += 1;
+        yearEntry.rawItems.push({ item, timestamp });
 
         const monthKey = monthIndex >= 0 ? `${year}::${String(monthIndex).padStart(2, '0')}` : `${year}::undated`;
         let monthEntry = yearEntry.months.get(monthKey);
@@ -401,12 +413,14 @@
             monthIndex,
             recordCount: 0,
             totalAmount: 0,
+            rawItems: [],
             days: new Map()
           };
           yearEntry.months.set(monthKey, monthEntry);
         }
         monthEntry.recordCount += 1;
         monthEntry.totalAmount += amt;
+        monthEntry.rawItems.push({ item, timestamp });
 
         const dayKey = dayNum >= 0 ? `${monthKey}::${String(dayNum).padStart(2, '0')}` : `${monthKey}::${dateLabel}`;
         let dayEntry = monthEntry.days.get(dayKey);
@@ -435,33 +449,59 @@
             ? parseInt(yA, 10) - parseInt(yB, 10)
             : parseInt(yB, 10) - parseInt(yA, 10);
         })
-        .map(([yearKey, entry]) => ({
-          key: `year::${yearKey}`,
-          label: entry.yearLabel,
-          recordCount: entry.recordCount,
-          totalAmount: entry.totalAmount,
-          subGroups: Array.from(entry.months.values())
+        .map(([yearKey, entry]) => {
+          if (dateMaxDepth === 'year') {
+            return {
+              key: `year::${yearKey}`,
+              label: entry.yearLabel,
+              recordCount: entry.recordCount,
+              totalAmount: entry.totalAmount,
+              items: sortByDateTime(entry.rawItems)
+            };
+          }
+
+          const subGroups = Array.from(entry.months.values())
             .sort((a, b) => {
               if (a.monthIndex < 0) return 1;
               if (b.monthIndex < 0) return -1;
               return dateDir === 'desc' ? (b.monthIndex - a.monthIndex) : (a.monthIndex - b.monthIndex);
             })
-            .map(m => ({
-              key: m.key,
-              label: m.label,
-              monthIndex: m.monthIndex,
-              recordCount: m.recordCount,
-              totalAmount: m.totalAmount,
-              subDays: Array.from(m.days.values()).sort((a, b) => {
-                if (a.dayNum < 0) return 1;
-                if (b.dayNum < 0) return -1;
-                if (dateDir === 'desc') {
-                  return b.dayNum !== a.dayNum ? b.dayNum - a.dayNum : b.timestamp - a.timestamp;
-                }
-                return a.dayNum !== b.dayNum ? a.dayNum - b.dayNum : a.timestamp - b.timestamp;
-              })
-            }))
-        }));
+            .map(m => {
+              if (dateMaxDepth === 'month') {
+                return {
+                  key: m.key,
+                  label: m.label,
+                  monthIndex: m.monthIndex,
+                  recordCount: m.recordCount,
+                  totalAmount: m.totalAmount,
+                  items: sortByDateTime(m.rawItems)
+                };
+              }
+              return {
+                key: m.key,
+                label: m.label,
+                monthIndex: m.monthIndex,
+                recordCount: m.recordCount,
+                totalAmount: m.totalAmount,
+                subDays: Array.from(m.days.values()).sort((a, b) => {
+                  if (a.dayNum < 0) return 1;
+                  if (b.dayNum < 0) return -1;
+                  if (dateDir === 'desc') {
+                    return b.dayNum !== a.dayNum ? b.dayNum - a.dayNum : b.timestamp - a.timestamp;
+                  }
+                  return a.dayNum !== b.dayNum ? a.dayNum - b.dayNum : a.timestamp - b.timestamp;
+                })
+              };
+            });
+
+          return {
+            key: `year::${yearKey}`,
+            label: entry.yearLabel,
+            recordCount: entry.recordCount,
+            totalAmount: entry.totalAmount,
+            subGroups
+          };
+        });
     }
 
     if (groupKey === 'amount') {
@@ -1978,7 +2018,7 @@
             cleanupDrag();
             amountSplitPoints = [...draftPoints];
             groupBy = 'amount';
-            expandedTree = { l1: null, l2: null, l3: null };
+            expandedTreeKeys.clear();
             folderPath = [];
             QrewUI.closeModal();
             renderGroupByMenu();
@@ -1997,6 +2037,158 @@
     });
   };
 
+  const openDateDepthModal = () => {
+    closeGroupByMenu();
+    const { list } = getFilteredExpenses();
+    let draftDepth = dateMaxDepth;
+
+    const years = new Set();
+    const months = new Set();
+    const dates = new Set();
+    list.forEach(r => {
+      const p = parseExpenseDateParts(r.date);
+      years.add(p.year);
+      months.add(`${p.year}::${p.monthIndex}`);
+      dates.add(`${p.year}::${p.monthIndex}::${p.dayNum}::${p.dateLabel}`);
+    });
+
+    QrewUI.openModal({
+      title: 'Date Grouping Depth',
+      bodyHtml: `
+        <div class="amount-split-modal-body" id="date-depth-modal">
+          <div class="amount-split-scroll">
+            <p class="amount-split-subtitle">
+              Choose the deepest date level for Tree &amp; Folder views. Expanding the selected level opens its records directly.
+            </p>
+            <div class="amount-split-summary-grid" id="date-depth-summary-grid"></div>
+            <div class="date-depth-stepper-card">
+              <div class="date-depth-track-wrap" id="date-depth-track-wrap">
+                <div class="date-depth-rail" aria-hidden="true">
+                  <div class="date-depth-rail-fill" id="date-depth-rail-fill"></div>
+                </div>
+                ${DATE_DEPTH_OPTIONS.map(opt => `
+                  <button type="button" class="date-depth-step-btn" id="btn-depth-${opt.id}" data-depth="${opt.id}">
+                    <span class="date-depth-step-level">Level ${opt.levelNum}</span>
+                    <span class="date-depth-step-name">${QrewUI.escapeHtml(opt.label)}</span>
+                    <span class="date-depth-step-desc">${QrewUI.escapeHtml(opt.desc)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <div class="amount-split-preview-head">Resulting Structure</div>
+              <div class="amount-split-preview-card" id="date-depth-preview-card"></div>
+            </div>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn btn-secondary" id="btn-reset-date-depth" style="margin-right:auto;">Reset (Date)</button>
+        <button type="button" class="btn btn-secondary" id="btn-cancel-date-depth">Cancel</button>
+        <button type="button" class="btn btn-primary" id="btn-apply-date-depth">Apply Depth</button>
+      `,
+      onOpen: (overlayEl) => {
+        const summaryGrid = overlayEl.querySelector('#date-depth-summary-grid');
+        const railFill = overlayEl.querySelector('#date-depth-rail-fill');
+        const previewCard = overlayEl.querySelector('#date-depth-preview-card');
+        const resetBtn = overlayEl.querySelector('#btn-reset-date-depth');
+        const cancelBtn = overlayEl.querySelector('#btn-cancel-date-depth');
+        const applyBtn = overlayEl.querySelector('#btn-apply-date-depth');
+
+        const renderDateDepthUi = () => {
+          const selectedOpt = DATE_DEPTH_OPTIONS.find(d => d.id === draftDepth) || DATE_DEPTH_OPTIONS[2];
+          const railWidthPct = draftDepth === 'year' ? 0 : draftDepth === 'month' ? 50 : 100;
+
+          if (summaryGrid) {
+            summaryGrid.innerHTML = `
+              <div class="amount-split-stat-card">
+                <span class="amount-split-stat-label">Deepest Level</span>
+                <span class="amount-split-stat-val" id="date-depth-summary-level">${QrewUI.escapeHtml(selectedOpt.label)}</span>
+              </div>
+              <div class="amount-split-stat-card">
+                <span class="amount-split-stat-label">Tree Levels</span>
+                <span class="amount-split-stat-val" id="date-depth-summary-count">${selectedOpt.levelNum} ${selectedOpt.levelNum === 1 ? 'Level' : 'Levels'}</span>
+              </div>
+              <div class="amount-split-stat-card is-accent">
+                <span class="amount-split-stat-label">Records Open At</span>
+                <span class="amount-split-stat-val">${QrewUI.escapeHtml(selectedOpt.label)}</span>
+              </div>
+            `;
+          }
+
+          if (railFill) {
+            railFill.style.width = `${railWidthPct}%`;
+          }
+
+          overlayEl.querySelectorAll('.date-depth-step-btn').forEach(btn => {
+            const id = btn.getAttribute('data-depth');
+            const opt = DATE_DEPTH_OPTIONS.find(d => d.id === id);
+            const reached = opt && opt.levelNum <= selectedOpt.levelNum;
+            const selected = id === draftDepth;
+            btn.classList.toggle('is-reached', Boolean(reached));
+            btn.classList.toggle('is-selected', Boolean(selected));
+          });
+
+          if (previewCard) {
+            const descLine = draftDepth === 'year'
+              ? `${years.size} ${years.size === 1 ? 'year' : 'years'} (records open under each Year)`
+              : draftDepth === 'month'
+              ? `${years.size} ${years.size === 1 ? 'year' : 'years'} · ${months.size} ${months.size === 1 ? 'month' : 'months'} (records open under each Month)`
+              : `${years.size} ${years.size === 1 ? 'year' : 'years'} · ${months.size} ${months.size === 1 ? 'month' : 'months'} · ${dates.size} ${dates.size === 1 ? 'date' : 'dates'}`;
+            previewCard.innerHTML = `
+              <div class="amount-split-preview-top">
+                <span class="amount-split-preview-swatch" style="background-color:#9E5334;"></span>
+                <span>${QrewUI.escapeHtml(selectedOpt.pathText)}</span>
+              </div>
+              <div class="amount-split-preview-meta">
+                <span>${QrewUI.escapeHtml(descLine)}</span>
+                <strong>${list.length} records</strong>
+              </div>
+            `;
+          }
+
+          if (resetBtn) {
+            resetBtn.disabled = draftDepth === 'date';
+          }
+        };
+
+        overlayEl.querySelectorAll('.date-depth-step-btn').forEach(btn => {
+          btn.onclick = () => {
+            const nextId = btn.getAttribute('data-depth');
+            if (!nextId) return;
+            draftDepth = nextId;
+            renderDateDepthUi();
+          };
+        });
+
+        if (resetBtn) {
+          resetBtn.onclick = () => {
+            draftDepth = 'date';
+            renderDateDepthUi();
+          };
+        }
+        if (cancelBtn) {
+          cancelBtn.onclick = () => QrewUI.closeModal();
+        }
+        if (applyBtn) {
+          applyBtn.onclick = () => {
+            dateMaxDepth = draftDepth;
+            groupBy = 'date';
+            expandedTreeKeys.clear();
+            folderPath = [];
+            QrewUI.closeModal();
+            renderGroupByMenu();
+            renderTableRows();
+            const label = DATE_DEPTH_OPTIONS.find(d => d.id === dateMaxDepth)?.label || 'Date';
+            QrewUI.showToast(`Date depth set to ${label}`, 'success');
+          };
+        }
+
+        renderDateDepthUi();
+      }
+    });
+  };
+
   // Render Group By Dropdown Items & Setup Click Handler
   const renderGroupByMenu = () => {
     const menu = document.getElementById('ui-groupby-menu');
@@ -2010,12 +2202,17 @@
     menu.innerHTML = GROUP_BY_OPTIONS.map(opt => {
       const isSelected = opt.id === groupBy;
       const isAmountOpt = opt.id === 'amount';
+      const isDateOpt = opt.id === 'date';
       const splitBadgeHtml = isAmountOpt && amountSplitPoints.length > 0
         ? `<span class="groupby-split-badge">${amountSplitPoints.length + 1}</span>`
+        : isDateOpt && dateMaxDepth !== 'date'
+        ? `<span class="groupby-split-badge">${dateMaxDepth === 'year' ? 'Year' : 'Month'}</span>`
         : '';
-      const editBtnHtml = isAmountOpt
+      const editBtnId = isDateOpt ? 'btn-edit-date-depth' : 'btn-edit-amount-splits';
+      const editTitle = isDateOpt ? 'Edit date grouping depth' : 'Edit amount split points';
+      const editBtnHtml = (isAmountOpt || isDateOpt)
         ? `
-          <button type="button" class="groupby-edit-btn" id="btn-edit-amount-splits" title="Edit amount split points">
+          <button type="button" class="groupby-edit-btn" id="${editBtnId}" title="${editTitle}">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
               <path d="m15 5 4 4"/>
@@ -2042,6 +2239,14 @@
       `;
     }).join('');
 
+    const editDateBtn = menu.querySelector('#btn-edit-date-depth');
+    if (editDateBtn) {
+      editDateBtn.onclick = (e) => {
+        e.stopPropagation();
+        openDateDepthModal();
+      };
+    }
+
     const editSplitsBtn = menu.querySelector('#btn-edit-amount-splits');
     if (editSplitsBtn) {
       editSplitsBtn.onclick = (e) => {
@@ -2056,7 +2261,7 @@
         const nextGroup = el.getAttribute('data-groupby');
         if (!nextGroup) return;
         groupBy = nextGroup;
-        expandedTree = { l1: null, l2: null, l3: null };
+        expandedTreeKeys.clear();
         folderPath = [];
         closeGroupByMenu();
         renderGroupByMenu();
@@ -2093,8 +2298,9 @@
     viewMode = mode;
     sortConfig = { ...DEFAULT_SORT_CONFIG };
     groupBy = 'date';
+    dateMaxDepth = 'date';
     amountSplitPoints = [];
-    expandedTree = { l1: null, l2: null, l3: null };
+    expandedTreeKeys.clear();
     folderPath = [];
 
     closeSortMenu();
@@ -2363,7 +2569,7 @@
     const groups = buildGroupedHierarchy(list, groupBy);
 
     treeEl.innerHTML = groups.map(node => {
-      const isExpanded = expandedTree.l1 === node.key;
+      const isExpanded = expandedTreeKeys.has(node.key);
       const subCountLabel = node.subGroups
         ? `${node.subGroups.length} ${node.subGroups.length === 1 ? 'month' : 'months'} · ${node.recordCount} ${node.recordCount === 1 ? 'record' : 'records'}`
         : `${node.recordCount} ${node.recordCount === 1 ? 'record' : 'records'}`;
@@ -2374,38 +2580,45 @@
           childrenHtml = `
             <div class="ui-tree-children">
               ${node.subGroups.map(sub => {
-                const isSubExpanded = expandedTree.l2 === sub.key;
+                const isSubExpanded = expandedTreeKeys.has(sub.key);
+                const monthCountLabel = sub.subDays
+                  ? `${sub.subDays.length} ${sub.subDays.length === 1 ? 'date' : 'dates'} · ${sub.recordCount} ${sub.recordCount === 1 ? 'record' : 'records'}`
+                  : `${sub.recordCount} ${sub.recordCount === 1 ? 'record' : 'records'}`;
                 let daysHtml = '';
                 if (isSubExpanded) {
-                  daysHtml = `
-                    <div class="ui-tree-l3-children">
-                      ${sub.subDays.map(day => {
-                        const isDayExpanded = expandedTree.l3 === day.key;
-                        return `
-                          <div class="ui-tree-leaf-node-card" data-tree-key="${QrewUI.escapeHtml(day.key)}">
-                            <button type="button" class="ui-tree-row-btn ui-tree-leaf-row-btn ${isDayExpanded ? 'is-expanded' : ''}" data-tree-level="3" data-toggle-key="${QrewUI.escapeHtml(day.key)}">
-                              <div class="ui-tree-row-left">
-                                <span class="ui-tree-chevron">
-                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                                </span>
-                                <span class="ui-tree-node-title" style="font-size:13px;">${QrewUI.escapeHtml(day.label)}</span>
-                              </div>
-                              <div class="ui-tree-row-right">
-                                <span class="ui-tree-count-pill">${day.recordCount} ${day.recordCount === 1 ? 'record' : 'records'}</span>
-                                <span class="ui-tree-total-pill">${formatTotalCurrency(day.totalAmount)}</span>
-                              </div>
-                            </button>
-                            ${isDayExpanded ? `<div class="ui-tree-leaf-table-wrap">${buildNestedRecordsTableHtml(day.items)}</div>` : ''}
-                          </div>
-                        `;
-                      }).join('')}
-                    </div>
-                  `;
+                  if (sub.subDays) {
+                    daysHtml = `
+                      <div class="ui-tree-l3-children">
+                        ${sub.subDays.map(day => {
+                          const isDayExpanded = expandedTreeKeys.has(day.key);
+                          return `
+                            <div class="ui-tree-leaf-node-card" data-tree-key="${QrewUI.escapeHtml(day.key)}">
+                              <button type="button" class="ui-tree-row-btn ui-tree-leaf-row-btn ${isDayExpanded ? 'is-expanded' : ''}" data-toggle-key="${QrewUI.escapeHtml(day.key)}">
+                                <div class="ui-tree-row-left">
+                                  <span class="ui-tree-chevron">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                                  </span>
+                                  <span class="ui-tree-node-title" style="font-size:13px;">${QrewUI.escapeHtml(day.label)}</span>
+                                </div>
+                                <div class="ui-tree-row-right">
+                                  <span class="ui-tree-count-pill">${day.recordCount} ${day.recordCount === 1 ? 'record' : 'records'}</span>
+                                  <span class="ui-tree-total-pill">${formatTotalCurrency(day.totalAmount)}</span>
+                                </div>
+                              </button>
+                              ${isDayExpanded ? `<div class="ui-tree-leaf-table-wrap">${buildNestedRecordsTableHtml(day.items)}</div>` : ''}
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
+                    `;
+                  } else if (sub.items) {
+                    daysHtml = `<div class="ui-tree-leaf-table-wrap">${buildNestedRecordsTableHtml(sub.items)}</div>`;
+                  }
                 }
 
                 return `
                   <div class="ui-tree-subnode-card" data-tree-key="${QrewUI.escapeHtml(sub.key)}">
-                    <button type="button" class="ui-tree-row-btn ui-tree-subrow-btn ${isSubExpanded ? 'is-expanded' : ''}" data-tree-level="2" data-toggle-key="${QrewUI.escapeHtml(sub.key)}">
+                    <button type="button" class="ui-tree-row-btn ui-tree-subrow-btn ${isSubExpanded ? 'is-expanded' : ''}" data-toggle-key="${QrewUI.escapeHtml(sub.key)}">
                       <div class="ui-tree-row-left">
                         <span class="ui-tree-chevron">
                           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -2416,7 +2629,7 @@
                         <span class="ui-tree-node-title">${QrewUI.escapeHtml(sub.label)}</span>
                       </div>
                       <div class="ui-tree-row-right">
-                        <span class="ui-tree-count-pill">${sub.subDays.length} ${sub.subDays.length === 1 ? 'date' : 'dates'} · ${sub.recordCount} ${sub.recordCount === 1 ? 'record' : 'records'}</span>
+                        <span class="ui-tree-count-pill">${QrewUI.escapeHtml(monthCountLabel)}</span>
                         <span class="ui-tree-total-pill">${formatTotalCurrency(sub.totalAmount)}</span>
                       </div>
                     </button>
@@ -2433,7 +2646,7 @@
 
       return `
         <div class="ui-tree-node-card" data-tree-key="${QrewUI.escapeHtml(node.key)}">
-          <button type="button" class="ui-tree-row-btn ${isExpanded ? 'is-expanded' : ''}" data-tree-level="1" data-toggle-key="${QrewUI.escapeHtml(node.key)}">
+          <button type="button" class="ui-tree-row-btn ${isExpanded ? 'is-expanded' : ''}" data-toggle-key="${QrewUI.escapeHtml(node.key)}">
             <div class="ui-tree-row-left">
               <span class="ui-tree-chevron">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -2455,22 +2668,12 @@
 
     treeEl.querySelectorAll('button[data-toggle-key]').forEach(btn => {
       btn.onclick = () => {
-        const level = parseInt(btn.getAttribute('data-tree-level') || '1', 10);
         const key = btn.getAttribute('data-toggle-key');
         if (!key) return;
-        if (level === 1) {
-          expandedTree = expandedTree.l1 === key ? { l1: null, l2: null, l3: null } : { l1: key, l2: null, l3: null };
-        } else if (level === 2) {
-          expandedTree = {
-            ...expandedTree,
-            l2: expandedTree.l2 === key ? null : key,
-            l3: null
-          };
+        if (expandedTreeKeys.has(key)) {
+          expandedTreeKeys.delete(key);
         } else {
-          expandedTree = {
-            ...expandedTree,
-            l3: expandedTree.l3 === key ? null : key
-          };
+          expandedTreeKeys.add(key);
         }
         renderTableRows();
       };
@@ -2498,7 +2701,7 @@
     const selectedL2 = selectedL1 && selectedL1.subGroups && folderPath[1]
       ? selectedL1.subGroups.find(m => m.key === folderPath[1])
       : undefined;
-    const selectedL3 = selectedL2 && folderPath[2]
+    const selectedL3 = selectedL2 && selectedL2.subDays && folderPath[2]
       ? selectedL2.subDays.find(d => d.key === folderPath[2])
       : undefined;
 
@@ -2527,11 +2730,13 @@
         key: m.key,
         label: m.label,
         tag: 'Month',
-        subtitle: `${m.subDays.length} ${m.subDays.length === 1 ? 'date' : 'dates'} · ${m.recordCount} ${m.recordCount === 1 ? 'record' : 'records'}`,
+        subtitle: m.subDays
+          ? `${m.subDays.length} ${m.subDays.length === 1 ? 'date' : 'dates'} · ${m.recordCount} ${m.recordCount === 1 ? 'record' : 'records'}`
+          : `${m.recordCount} ${m.recordCount === 1 ? 'record' : 'records'}`,
         totalAmount: m.totalAmount
       }));
       summaryText = `${selectedL1.subGroups.length} ${selectedL1.subGroups.length === 1 ? 'month' : 'months'} · ${formatTotalCurrency(selectedL1.totalAmount)}`;
-    } else if (selectedL2 && !selectedL3) {
+    } else if (selectedL2 && selectedL2.subDays && !selectedL3) {
       breadcrumbNodes = [
         { label: rootLabel, targetPath: [] },
         { label: selectedL1.label, targetPath: [selectedL1.key] },
@@ -2554,6 +2759,14 @@
       ];
       leafItems = selectedL3.items;
       summaryText = `${leafItems.length} ${leafItems.length === 1 ? 'record' : 'records'} · ${formatTotalCurrency(selectedL3.totalAmount)}`;
+    } else if (selectedL2) {
+      breadcrumbNodes = [
+        { label: rootLabel, targetPath: [] },
+        { label: selectedL1.label, targetPath: [selectedL1.key] },
+        { label: selectedL2.label, targetPath: [selectedL1.key, selectedL2.key] }
+      ];
+      leafItems = selectedL2.items || [];
+      summaryText = `${leafItems.length} ${leafItems.length === 1 ? 'record' : 'records'} · ${formatTotalCurrency(selectedL2.totalAmount)}`;
     } else {
       breadcrumbNodes = [
         { label: rootLabel, targetPath: [] },
@@ -2790,7 +3003,11 @@
     if (badge) {
       const totalCount = currentTab === 'active' ? activeCount : archivedCount;
       const tabName = currentTab === 'active' ? 'active' : 'archived';
-      badge.textContent = `Showing ${list.length} of ${totalCount} ${tabName} records`;
+      const tabLabel = currentTab === 'active' ? 'Active' : 'Archived';
+      badge.textContent = list.length === totalCount
+        ? `${totalCount} ${tabLabel}`
+        : `${list.length}/${totalCount} ${tabLabel}`;
+      badge.title = `Showing ${list.length} of ${totalCount} ${tabName} records`;
     }
 
     const listWrapper = document.getElementById('expense-list-view');
@@ -3228,27 +3445,20 @@
     viewMode = 'list';
     sortConfig = { ...DEFAULT_SORT_CONFIG };
     groupBy = 'date';
+    dateMaxDepth = 'date';
     amountSplitPoints = [];
-    expandedTree = { l1: null, l2: null, l3: null };
+    expandedTreeKeys.clear();
     folderPath = [];
 
     Qrew.dom.mainContent.innerHTML = `
       <div class="ui-table-container">
-        <!-- Top Action Bar Above View -->
+        <!-- Top Row (Right): Active Clients | Archived then Add Record -->
         <div class="ui-table-top-actions">
-          <button type="button" class="btn-add-record" id="btn-add-record" title="Add a new expense record">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19"/>
-              <line x1="5" y1="12" x2="19" y2="12"/>
-            </svg>
-            <span>Add Record</span>
+          <button class="btn btn-secondary btn-sm" id="btn-reset-filters" style="display:none;padding:4px 10px;font-size:12px;">
+            Reset Filters ✕
           </button>
-        </div>
 
-        <!-- Top Toolbar: Left (Active Clients / Archived Segmented Capsule, Search Input, Stats Badge), Right (Sort By, View Columns) -->
-        <div class="ui-table-toolbar">
-          <div class="ui-toolbar-left">
-            <!-- Segmented Control -->
+          <div class="ui-table-top-right">
             <div class="ui-segmented-control" role="tablist">
               <button class="segmented-control-btn ${currentTab === 'active' ? 'active' : ''}" data-tab="active" id="tab-btn-active" title="View Active Clients">
                 <span>Active Clients</span>
@@ -3258,27 +3468,64 @@
               </button>
             </div>
 
+            <button type="button" class="btn-add-record" id="btn-add-record" title="Add a new expense record">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              <span>Add Record</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Unified Single-Line Toolbar: Modes | Search | Count | Group By | Sort By | View -->
+        <div class="ui-table-toolbar">
+          <div class="ui-toolbar-left">
+            <div class="ui-segmented-control ui-viewmode-control" role="tablist" aria-label="View Mode">
+              <button type="button" class="segmented-control-btn ${viewMode === 'list' ? 'active' : ''}" id="mode-btn-list" data-mode="list" title="List view">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                <span>List</span>
+              </button>
+              <button type="button" class="segmented-control-btn ${viewMode === 'tree' ? 'active' : ''}" id="mode-btn-tree" data-mode="tree" title="Tree view">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+                <span>Tree</span>
+              </button>
+              <button type="button" class="segmented-control-btn ${viewMode === 'folder' ? 'active' : ''}" id="mode-btn-folder" data-mode="folder" title="Folder view">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span>Folder</span>
+              </button>
+            </div>
+
             <div class="ui-search-wrap">
               <span class="ui-search-icon">${QrewUI.getIcon('search')}</span>
               <input
                 type="text"
                 id="expense-table-search"
                 class="ui-search-input"
-                placeholder="Search records across all fields..."
+                placeholder="Search..."
                 value="${QrewUI.escapeHtml(searchQuery)}"
                 autocomplete="off"
               >
             </div>
             <div class="ui-table-meta-badge" id="ui-table-badge">
-              Showing ${expenses.filter(e => currentTab === 'active' ? !e.archived : e.archived).length} records
+              ${expenses.filter(e => currentTab === 'active' ? !e.archived : e.archived).length} ${currentTab === 'active' ? 'Active' : 'Archived'}
             </div>
-            <button class="btn btn-secondary btn-sm" id="btn-reset-filters" style="display:none;padding:3px 10px;font-size:12px;">
-              Reset Filters ✕
-            </button>
           </div>
 
-          <!-- Top Right Corner: Sort By and View Buttons -->
           <div class="ui-toolbar-right">
+            <div class="ui-groupby-controls" id="ui-groupby-controls" style="display:${(viewMode === 'tree' || viewMode === 'folder') ? 'inline-flex' : 'none'};">
+              <div class="ui-groupby-dropdown-wrap" id="ui-groupby-dropdown-wrap">
+                <span class="sort-by-label">Group by:</span>
+                <button type="button" class="btn-sort-toggle" id="btn-groupby-toggle" aria-expanded="false" title="Group records">
+                  <span id="current-groupby-label">${QrewUI.escapeHtml(GROUP_BY_OPTIONS.find(o => o.id === groupBy)?.label || 'Date')}</span>
+                  <svg class="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+                <div class="ui-groupby-menu" id="ui-groupby-menu"></div>
+              </div>
+            </div>
+
             <div class="ui-sort-dropdown-wrap">
               <span class="sort-by-label">Sort by:</span>
               <button class="btn-sort-toggle" id="btn-sort-toggle" aria-expanded="false" title="Sort records">
@@ -3307,37 +3554,6 @@
               <div class="ui-view-menu" id="ui-view-menu">
                 <!-- Column checklist rendered dynamically -->
               </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- View Mode Bar (List / Tree / Folder) + Group By -->
-        <div class="ui-viewmode-toolbar">
-          <div class="ui-segmented-control ui-viewmode-control" role="tablist" aria-label="View Mode">
-            <button type="button" class="segmented-control-btn ${viewMode === 'list' ? 'active' : ''}" id="mode-btn-list" data-mode="list" title="List view">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-              <span>List</span>
-            </button>
-            <button type="button" class="segmented-control-btn ${viewMode === 'tree' ? 'active' : ''}" id="mode-btn-tree" data-mode="tree" title="Tree view">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
-              <span>Tree</span>
-            </button>
-            <button type="button" class="segmented-control-btn ${viewMode === 'folder' ? 'active' : ''}" id="mode-btn-folder" data-mode="folder" title="Folder view">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-              <span>Folder</span>
-            </button>
-          </div>
-
-          <div class="ui-groupby-controls" id="ui-groupby-controls" style="display:${(viewMode === 'tree' || viewMode === 'folder') ? 'inline-flex' : 'none'};">
-            <div class="ui-groupby-dropdown-wrap" id="ui-groupby-dropdown-wrap">
-              <span class="sort-by-label">Group by:</span>
-              <button type="button" class="btn-sort-toggle" id="btn-groupby-toggle" aria-expanded="false" title="Group records">
-                <span id="current-groupby-label">${QrewUI.escapeHtml(GROUP_BY_OPTIONS.find(o => o.id === groupBy)?.label || 'Date')}</span>
-                <svg class="sort-chevron-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="6 9 12 15 18 9"/>
-                </svg>
-              </button>
-              <div class="ui-groupby-menu" id="ui-groupby-menu"></div>
             </div>
           </div>
         </div>
